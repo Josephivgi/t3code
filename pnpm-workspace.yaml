@@ -440,3 +440,13 @@ minimumReleaseAgeExclude:
   - nitro-ui-renderer@0.4.0
   - nitro-ui-runtime@0.4.0
   - knip@6.53.0
+  - "@opentui/core-darwin-arm64@0.9.17"
+  - "@opentui/core-darwin-x64@0.9.17"
+  - "@opentui/core-linux-arm64-musl@0.9.17"
+  - "@opentui/core-linux-arm64@0.9.17"
+  - "@opentui/core-linux-x64-musl@0.9.17"
+  - "@opentui/core-linux-x64@0.9.17"
+  - "@opentui/core-win32-arm64@0.9.17"
+  - "@opentui/core-win32-x64@0.9.17"
+  - "@opentui/core@0.9.17"
+  - "@opentui/react@0.9.17"
