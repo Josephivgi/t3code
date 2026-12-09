@@ -248,6 +248,7 @@ export function InspectorPane(props: InspectorPaneProps) {
   const header = (left: string, right?: string) => (
     <box
       height={1}
+      flexShrink={0}
       width="100%"
       flexDirection="row"
       justifyContent="space-between"
@@ -281,13 +282,20 @@ export function InspectorPane(props: InspectorPaneProps) {
       borderColor={focused ? theme.borderFocused : theme.border}
       backgroundColor={theme.bgPanel}
     >
-      <box height={1} width="100%" flexDirection="row" backgroundColor={theme.bgElevated}>
+      <box
+        flexShrink={0}
+        height={1}
+        width="100%"
+        flexDirection="row"
+        backgroundColor={theme.bgElevated}
+      >
         {TABS.map((tab, idx) => {
           const active = tab.id === activeTab;
           return (
             <box
               key={tab.id}
               height={1}
+              flexShrink={0}
               paddingLeft={1}
               paddingRight={1}
               backgroundColor={
@@ -345,7 +353,7 @@ export function InspectorPane(props: InspectorPaneProps) {
               sources.length > 1 ? "s source · r refresh" : "r refresh",
             )}
             {diffFiles.length > 0 ? (
-              <box height={1} paddingLeft={1} flexDirection="row" gap={1}>
+              <box flexShrink={0} height={1} paddingLeft={1} flexDirection="row" gap={1}>
                 <text fg={theme.textMuted} wrapMode="none">{`${diffFiles.length} files`}</text>
                 <text fg={theme.diffAdd} wrapMode="none">
                   {`+${diffFiles.reduce((n, f) => n + f.additions, 0)}`}
@@ -368,6 +376,7 @@ export function InspectorPane(props: InspectorPaneProps) {
                       key={file.path}
                       id={`insp-diff-${idx}`}
                       height={1}
+                      flexShrink={0}
                       width="100%"
                       flexDirection="row"
                       justifyContent="space-between"
@@ -394,7 +403,7 @@ export function InspectorPane(props: InspectorPaneProps) {
               </box>
             </scrollbox>
             {diffFiles.length > 0 ? (
-              <text fg={theme.textSubtle} paddingLeft={1}>
+              <text fg={theme.textSubtle} paddingLeft={1} flexShrink={0}>
                 Enter opens the file's diff
               </text>
             ) : null}
@@ -413,7 +422,14 @@ export function InspectorPane(props: InspectorPaneProps) {
             "p pull · r refresh",
           )}
           {vcsStatus ? (
-            <box flexDirection="row" gap={1} paddingLeft={1} height={1} overflow="hidden">
+            <box
+              flexDirection="row"
+              gap={1}
+              paddingLeft={1}
+              flexShrink={0}
+              height={1}
+              overflow="hidden"
+            >
               <text
                 fg={vcsStatus.hasWorkingTreeChanges ? theme.warning : theme.success}
                 wrapMode="none"
@@ -454,6 +470,7 @@ export function InspectorPane(props: InspectorPaneProps) {
                     key={`${br.isRemote ? "r" : "l"}:${br.name}`}
                     id={`insp-git-${idx}`}
                     height={1}
+                    flexShrink={0}
                     width="100%"
                     paddingLeft={1}
                     paddingRight={1}
@@ -487,7 +504,7 @@ export function InspectorPane(props: InspectorPaneProps) {
             </box>
           </scrollbox>
           {branches.length > 0 ? (
-            <text fg={theme.textSubtle} paddingLeft={1}>
+            <text fg={theme.textSubtle} paddingLeft={1} flexShrink={0}>
               Enter checks out the branch
             </text>
           ) : null}
@@ -529,6 +546,7 @@ export function InspectorPane(props: InspectorPaneProps) {
                       key={row.path}
                       id={`insp-files-${idx}`}
                       height={1}
+                      flexShrink={0}
                       width="100%"
                       paddingLeft={1}
                       paddingRight={1}
@@ -554,7 +572,7 @@ export function InspectorPane(props: InspectorPaneProps) {
                 )}
               </box>
             </scrollbox>
-            <text fg={theme.textSubtle} paddingLeft={1}>
+            <text fg={theme.textSubtle} paddingLeft={1} flexShrink={0}>
               Enter opens · Backspace goes up
             </text>
           </box>
@@ -583,6 +601,7 @@ export function InspectorPane(props: InspectorPaneProps) {
           </scrollbox>
           <box
             height={3}
+            flexShrink={0}
             border
             borderStyle="rounded"
             borderColor={termInputFocused ? theme.borderFocused : theme.border}

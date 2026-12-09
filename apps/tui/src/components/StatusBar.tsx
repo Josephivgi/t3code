@@ -45,6 +45,7 @@ export function StatusBar({
   return (
     <box
       height={1}
+      flexShrink={0}
       width="100%"
       flexDirection="row"
       justifyContent="space-between"

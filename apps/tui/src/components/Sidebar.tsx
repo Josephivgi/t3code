@@ -249,6 +249,7 @@ export function Sidebar({
     >
       <box
         height={1}
+        flexShrink={0}
         flexDirection="row"
         justifyContent="space-between"
         paddingLeft={1}
@@ -265,6 +266,7 @@ export function Sidebar({
 
       <box
         height={1}
+        flexShrink={0}
         paddingLeft={1}
         paddingRight={1}
         backgroundColor={searching ? theme.bgSelected : theme.bgPanel}
@@ -311,6 +313,7 @@ export function Sidebar({
                     key={entry.key}
                     id={`sidebar-${entry.key}`}
                     height={1}
+                    flexShrink={0}
                     width="100%"
                     paddingLeft={1}
                     paddingRight={1}
@@ -339,6 +342,7 @@ export function Sidebar({
                   key={entry.key}
                   id={`sidebar-${entry.key}`}
                   height={1}
+                  flexShrink={0}
                   width="100%"
                   paddingLeft={1}
                   paddingRight={1}
@@ -379,6 +383,7 @@ export function Sidebar({
 
       <box
         height={1}
+        flexShrink={0}
         paddingLeft={1}
         paddingRight={1}
         backgroundColor={theme.bgElevated}

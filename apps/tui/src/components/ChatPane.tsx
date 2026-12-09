@@ -70,7 +70,7 @@ function WorkGroup({
 
   return (
     <box flexDirection="column" width="100%" paddingLeft={1}>
-      <box flexDirection="row" gap={1} height={1}>
+      <box flexDirection="row" gap={1} flexShrink={0} height={1}>
         <text fg={theme.textSubtle} wrapMode="none">
           {`┌ ${row.entries.length} step${row.entries.length === 1 ? "" : "s"}`}
         </text>
@@ -82,7 +82,7 @@ function WorkGroup({
       {visible.map((entry) => {
         const { glyph, color } = workGlyph(entry.status, theme);
         return (
-          <box key={entry.id} height={1} width="100%" overflow="hidden">
+          <box key={entry.id} flexShrink={0} height={1} width="100%" overflow="hidden">
             <text wrapMode="none">
               <span fg={theme.textSubtle}>{"│ "}</span>
               <span fg={color}>{glyph}</span>
@@ -337,6 +337,7 @@ export function ChatPane({
     >
       <box
         height={2}
+        flexShrink={0}
         width="100%"
         flexDirection="column"
         overflow="hidden"
@@ -344,7 +345,14 @@ export function ChatPane({
         paddingRight={1}
         backgroundColor={theme.bgElevated}
       >
-        <box height={1} flexDirection="row" justifyContent="space-between" gap={1} width="100%">
+        <box
+          flexShrink={0}
+          height={1}
+          flexDirection="row"
+          justifyContent="space-between"
+          gap={1}
+          width="100%"
+        >
           <box height={1} flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
             <text fg={isRunning ? theme.accent : theme.textSubtle} wrapMode="none">
               {isRunning ? "●" : "○"}
@@ -364,7 +372,14 @@ export function ChatPane({
             </box>
           ) : null}
         </box>
-        <box height={1} flexDirection="row" justifyContent="space-between" gap={1} width="100%">
+        <box
+          flexShrink={0}
+          height={1}
+          flexDirection="row"
+          justifyContent="space-between"
+          gap={1}
+          width="100%"
+        >
           {thread ? (
             <box height={1} flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
               <text fg={theme.accent} wrapMode="none">
@@ -452,6 +467,7 @@ export function ChatPane({
           borderStyle="rounded"
           borderColor={theme.warning}
           backgroundColor={theme.bgElevated}
+          flexShrink={0}
           title=" Approval needed "
           paddingLeft={1}
           paddingRight={1}
@@ -478,6 +494,7 @@ export function ChatPane({
           borderStyle="rounded"
           borderColor={theme.info}
           backgroundColor={theme.bgElevated}
+          flexShrink={0}
           title={` ${currentQuestion.header} `}
           paddingLeft={1}
           paddingRight={1}
@@ -486,10 +503,12 @@ export function ChatPane({
             <strong>{currentQuestion.question}</strong>
           </text>
           {currentQuestion.options.slice(0, 9).map((option, idx) => (
-            <text key={option.label} fg={theme.textMuted}>
-              <span fg={theme.accent}>{`[${idx + 1}] ${option.label}`}</span>
-              {` ${option.description}`}
-            </text>
+            <box key={option.label} width="100%" flexShrink={0}>
+              <text>
+                <span fg={theme.accent}>{`[${idx + 1}] ${option.label}`}</span>
+                <span fg={theme.textMuted}>{`  ${option.description}`}</span>
+              </text>
+            </box>
           ))}
           <text fg={theme.textSubtle}>
             {`${chatFocused ? "Press a number" : "Press Esc, then a number"}${
@@ -503,6 +522,7 @@ export function ChatPane({
 
       <box
         height={3}
+        flexShrink={0}
         width="100%"
         border
         borderStyle="rounded"

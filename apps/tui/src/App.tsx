@@ -390,6 +390,7 @@ export function App({ store, cliOptions, onExit }: AppProps) {
       {state.phase === "reconnecting" ? (
         <box
           height={1}
+          flexShrink={0}
           width="100%"
           flexDirection="row"
           gap={1}
