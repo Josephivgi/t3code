@@ -61,7 +61,13 @@ export function InspectorPane({
   const [termInputFocused, setTermInputFocused] = useState(false);
 
   const branches = vcsRefs?.refs ?? [];
-  const diffFiles = (diffPreview as any)?.files ?? [];
+  const diffSources = diffPreview?.sources ?? [];
+  const primaryDiffSource =
+    diffSources.find((s) => s.kind === "working-tree") ?? diffSources[0] ?? null;
+  const diffFiles = primaryDiffSource?.files ?? [];
+  const rawDiffLines = primaryDiffSource?.diff
+    ? primaryDiffSource.diff.split("\n").slice(0, 120)
+    : [];
 
   useKeyboard((key) => {
     if (!focused) return;
@@ -209,28 +215,50 @@ export function InspectorPane({
             </box>
             {diffLoading ? (
               <text fg={theme.textMuted}>Loading diff...</text>
-            ) : diffFiles.length === 0 ? (
+            ) : diffFiles.length === 0 && rawDiffLines.length === 0 ? (
               <text fg={theme.textSubtle}>Clean working tree (no uncommitted changes).</text>
             ) : (
-              diffFiles.map((file: any, idx: number) => {
-                const selected = focused && idx === cursor;
-                const adds = file.additions ?? 0;
-                const dels = file.deletions ?? 0;
-                return (
-                  <box
-                    key={file.path ?? idx}
-                    flexDirection="row"
-                    justifyContent="space-between"
-                    backgroundColor={selected ? theme.bgSelected : theme.bgPanel}
-                  >
-                    <text fg={theme.text}>{file.path ?? file.newPath ?? "file"}</text>
-                    <box flexDirection="row" gap={1}>
-                      {adds > 0 ? <text fg={theme.diffAdd}>{`+${adds}`}</text> : null}
-                      {dels > 0 ? <text fg={theme.diffDel}>{`-${dels}`}</text> : null}
+              <>
+                {diffFiles.map((file, idx) => {
+                  const selected = focused && idx === cursor;
+                  const adds = file.additions ?? 0;
+                  const dels = file.deletions ?? 0;
+                  return (
+                    <box
+                      key={file.path ?? idx}
+                      flexDirection="row"
+                      justifyContent="space-between"
+                      backgroundColor={selected ? theme.bgSelected : theme.bgPanel}
+                    >
+                      <text fg={theme.text}>{file.path}</text>
+                      <box flexDirection="row" gap={1}>
+                        {adds > 0 ? <text fg={theme.diffAdd}>{`+${adds}`}</text> : null}
+                        {dels > 0 ? <text fg={theme.diffDel}>{`-${dels}`}</text> : null}
+                      </box>
                     </box>
+                  );
+                })}
+                {rawDiffLines.length > 0 ? (
+                  <box flexDirection="column" marginTop={1}>
+                    {rawDiffLines.map((line, i) => (
+                      <text
+                        key={i}
+                        fg={
+                          line.startsWith("+") && !line.startsWith("+++")
+                            ? theme.diffAdd
+                            : line.startsWith("-") && !line.startsWith("---")
+                              ? theme.diffDel
+                              : line.startsWith("@@")
+                                ? theme.accent
+                                : theme.textMuted
+                        }
+                      >
+                        {line}
+                      </text>
+                    ))}
                   </box>
-                );
-              })
+                ) : null}
+              </>
             )}
           </box>
         </scrollbox>

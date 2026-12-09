@@ -380,6 +380,26 @@ export class T3TuiStore {
   private handleShellItem(item: OrchestrationV2ShellStreamItem): void {
     switch (item.kind) {
       case "snapshot": {
+        // Metadata-only repository-enrichment snapshots carry `resolvedRepositoryIdentityRoots`
+        // and omit threads — merge project repositoryIdentity without overwriting live threads.
+        if (item.resolvedRepositoryIdentityRoots !== undefined) {
+          const nextById = new Map(item.snapshot.projects.map((p) => [p.id, p] as const));
+          const resolvedSet = new Set(item.resolvedRepositoryIdentityRoots);
+          const projects = this.state.projects.map((project) => {
+            const candidate = nextById.get(project.id);
+            if (!candidate || candidate.workspaceRoot !== project.workspaceRoot) return project;
+            if (resolvedSet.has(project.workspaceRoot)) {
+              return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+            }
+            if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
+              return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+            }
+            return project;
+          });
+          this.setState({ projects });
+          break;
+        }
+
         const projects = [...item.snapshot.projects];
         const threads = [...item.snapshot.threads].filter((t) => t.deletedAt === null);
         const currentSelected = this.state.selectedThreadId;

@@ -294,10 +294,11 @@ export function Sidebar({
         backgroundColor={theme.bgElevated}
         flexDirection="row"
         justifyContent="space-between"
+        gap={1}
       >
-        <text fg={theme.textSubtle}>j/k:Nav p:Pin a:Arch</text>
+        <text fg={theme.textSubtle}>j/k p:Pin a:Arc</text>
         <text fg={showArchived ? theme.warning : theme.textSubtle}>
-          {showArchived ? "Arch:ON" : "A:Arch"}
+          {showArchived ? "Arc:ON" : "A:Show"}
         </text>
       </box>
     </box>

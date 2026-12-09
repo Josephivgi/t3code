@@ -5,7 +5,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { THEME_IDS, TUI_THEMES, type TuiTheme } from "../theme/themes.ts";
 
@@ -63,6 +63,14 @@ export function Overlays({
     overlay === "rename-thread" ? (currentThreadTitle ?? "") : "",
   );
   const [selectedProjectIdx, setSelectedProjectIdx] = useState(0);
+  const openedAtRef = useRef(0);
+
+  useEffect(() => {
+    openedAtRef.current = Date.now();
+    setQuery("");
+    setCursor(0);
+    setTextInput(overlay === "rename-thread" ? (currentThreadTitle ?? "") : "");
+  }, [overlay, currentThreadTitle]);
 
   const filteredCommands = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -126,6 +134,7 @@ export function Overlays({
       } else if (key.name === "up" || key.name === "k") {
         setCursor((c) => Math.max(0, c - 1));
       } else if (key.name === "return") {
+        if (Date.now() - openedAtRef.current < 150) return;
         const picked = THEME_IDS[cursor];
         if (picked) onSelectTheme(picked);
         onClose();
@@ -141,7 +150,9 @@ export function Overlays({
     }
 
     if (overlay === "help") {
-      if (key.name === "q" || key.name === "return" || key.name === "?") {
+      if (key.name === "q" || key.name === "?") {
+        onClose();
+      } else if (key.name === "return" && Date.now() - openedAtRef.current >= 150) {
         onClose();
       }
     }
@@ -399,9 +410,9 @@ export function Overlays({
             <box flexDirection="column" gap={0}>
               <text fg={theme.text}> Ctrl+P / Ctrl+K Command palette</text>
               <text fg={theme.text}> Ctrl+N New thread</text>
-              <text fg={theme.text}> Ctrl+M Switch provider & model</text>
+              <text fg={theme.text}> Ctrl+O Switch provider & model</text>
               <text fg={theme.text}> Ctrl+B Toggle sidebar</text>
-              <text fg={theme.text}> Ctrl+I Toggle inspector (Diff / Git / Files / Term)</text>
+              <text fg={theme.text}> Ctrl+E Toggle inspector (Diff / Git / Files / Term)</text>
               <text fg={theme.text}> Ctrl+X Stop active agent run</text>
               <text fg={theme.text}> Tab Cycle focus (Sidebar → Chat → Composer → Inspector)</text>
               <text fg={theme.text}> Esc Blur composer / close modal</text>

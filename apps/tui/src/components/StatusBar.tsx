@@ -42,8 +42,8 @@ export function StatusBar({
           : theme.info;
 
   const hints = isRunning
-    ? "Ctrl+P Palette  Ctrl+M Model  Ctrl+X Stop  Ctrl+I Inspector  Ctrl+Q Quit"
-    : "Ctrl+P Palette  Ctrl+N New  Ctrl+M Model  Ctrl+B Sidebar  Ctrl+I Inspector  ? Help";
+    ? "^P Palette ^O Model ^X Stop ^E Insp ^Q Quit"
+    : "^P Palette ^N New ^O Model ^B Side ^E Insp ? Help";
 
   return (
     <box
@@ -52,17 +52,19 @@ export function StatusBar({
       flexDirection="row"
       justifyContent="space-between"
       alignItems="center"
+      gap={2}
+      overflow="hidden"
       backgroundColor={theme.bgPanel}
       paddingLeft={1}
       paddingRight={1}
     >
-      <box flexDirection="row" gap={1}>
+      <box flexDirection="row" gap={1} flexShrink={0}>
         <text fg={statusColor}>{`${statusSymbol} ${hostLabel}`}</text>
         <text fg={theme.textSubtle}>|</text>
         <text fg={theme.accent}>{`[${focus.toUpperCase()}]`}</text>
-        {inspectorOpen ? <text fg={theme.textMuted}>inspector:on</text> : null}
+        {inspectorOpen ? <text fg={theme.textMuted}>insp:on</text> : null}
       </box>
-      <box flexDirection="row" gap={1}>
+      <box flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
         {toast ? (
           <text fg={toastColor}>{toast.text}</text>
         ) : (

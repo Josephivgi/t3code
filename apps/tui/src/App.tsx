@@ -164,7 +164,7 @@ export function App({ store, cliOptions, onExit }: AppProps) {
       setOverlay("new-thread");
       return;
     }
-    if (key.ctrl && key.name === "m") {
+    if (key.ctrl && key.name === "o") {
       setOverlay("model-picker");
       return;
     }
@@ -172,7 +172,7 @@ export function App({ store, cliOptions, onExit }: AppProps) {
       setSidebarOpen((prev) => !prev);
       return;
     }
-    if (key.ctrl && key.name === "i") {
+    if (key.ctrl && key.name === "e") {
       setInspectorOpen((prev) => {
         const next = !prev;
         if (next) {
@@ -219,7 +219,7 @@ export function App({ store, cliOptions, onExit }: AppProps) {
       {
         id: "switch-model",
         label: "Switch Provider / Model",
-        shortcut: "Ctrl+M",
+        shortcut: "Ctrl+O",
         action: () => setOverlay("model-picker"),
       },
       {

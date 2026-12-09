@@ -163,10 +163,10 @@ export function ChatPane({
   const visibleItems = projection?.visibleTurnItems ?? [];
   const branchName = thread?.branch ?? vcsStatus?.branch ?? vcsStatus?.refName ?? null;
   const modelLabel = thread?.modelSelection
-    ? `${thread.modelSelection.instanceId}/${thread.modelSelection.model}`
+    ? thread.modelSelection.model
     : "no model";
   const modeLabel = thread?.interactionMode === "plan" ? "PLAN" : "BUILD";
-  const permLabel = thread?.runtimeMode === "approval-required" ? "SUPERVISED" : "FULL ACCESS";
+  const permLabel = thread?.runtimeMode === "approval-required" ? "ASK" : "FULL";
 
   return (
     <box
@@ -183,19 +183,20 @@ export function ChatPane({
         height={2}
         width="100%"
         flexDirection="column"
+        overflow="hidden"
         paddingLeft={1}
         paddingRight={1}
         backgroundColor={theme.bgElevated}
       >
-        <box flexDirection="row" justifyContent="space-between" width="100%">
-          <box flexDirection="row" gap={1}>
+        <box flexDirection="row" justifyContent="space-between" gap={1} width="100%" overflow="hidden">
+          <box flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
             <text fg={isRunning ? theme.accent : theme.success}>{isRunning ? "●" : "○"}</text>
             <text fg={theme.text}>
               <strong>{thread?.title ?? "Welcome to T3 Code Terminal"}</strong>
             </text>
             {project ? <text fg={theme.textSubtle}>{`(${project.title})`}</text> : null}
           </box>
-          <box flexDirection="row" gap={1}>
+          <box flexDirection="row" gap={1} flexShrink={0}>
             {branchName ? (
               <text fg={vcsStatus?.hasWorkingTreeChanges ? theme.warning : theme.info}>
                 {`⎇ ${branchName}${vcsStatus?.hasWorkingTreeChanges ? "*" : ""}`}
@@ -204,18 +205,20 @@ export function ChatPane({
           </box>
         </box>
 
-        <box flexDirection="row" justifyContent="space-between" width="100%">
-          <box flexDirection="row" gap={2}>
+        <box flexDirection="row" justifyContent="space-between" gap={1} width="100%" overflow="hidden">
+          <box flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
             <text fg={theme.accent}>{modelLabel}</text>
             <text fg={thread?.interactionMode === "plan" ? theme.warning : theme.success}>
               {`[${modeLabel}]`}
             </text>
             <text fg={theme.textMuted}>{`[${permLabel}]`}</text>
-            <text fg={theme.textSubtle}>{showWorkLog ? "worklog:on (w)" : "worklog:off (w)"}</text>
+            <text fg={theme.textSubtle}>{showWorkLog ? "log:on" : "log:off"}</text>
           </box>
-          <text fg={isRunning ? theme.warning : theme.textSubtle}>
-            {isRunning ? "Running... Ctrl+X to stop" : "Ready"}
-          </text>
+          <box flexShrink={0}>
+            <text fg={isRunning ? theme.warning : theme.textSubtle}>
+              {isRunning ? "Running (^X)" : "Ready"}
+            </text>
+          </box>
         </box>
       </box>
 
