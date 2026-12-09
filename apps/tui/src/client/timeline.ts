@@ -8,7 +8,7 @@ import type {
   RuntimeRequestId,
 } from "@t3tools/contracts";
 
-export type WorkStatus = "running" | "done" | "failed" | "waiting";
+export type WorkStatus = "running" | "done" | "failed" | "waiting" | "declined";
 
 export interface WorkEntry {
   id: string;
@@ -193,11 +193,20 @@ export function buildTimeline(projection: OrchestrationV2ThreadProjection | null
   const rows: TimelineRow[] = [];
   let work: Extract<TimelineRow, { kind: "work" }> | null = null;
   const sorted = [...projected].sort((a, b) => a.position - b.position);
+  const declined = new Set(
+    projection.runtimeRequests
+      .filter((request) => request.decision === "decline" || request.decision === "cancel")
+      .map((request) => request.id),
+  );
 
   for (const { item } of sorted) {
     if (item.parentItemId !== null) continue;
 
-    const entry = describeWorkItem(item);
+    const described = describeWorkItem(item);
+    const entry =
+      described && item.type === "approval_request" && declined.has(item.requestId)
+        ? { ...described, status: "declined" as const }
+        : described;
     if (entry) {
       if (!work) {
         work = { kind: "work", id: `work:${item.id}`, entries: [], hiddenCount: 0 };

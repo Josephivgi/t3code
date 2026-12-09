@@ -106,6 +106,24 @@ describe("buildTimeline", () => {
   });
 });
 
+test("buildTimeline shows an approval the user turned down as declined", () => {
+  const rows = buildTimeline(
+    projection(
+      [
+        {
+          id: "i1",
+          type: "approval_request",
+          requestId: "req_1",
+          requestKind: "command",
+          status: "failed",
+        },
+      ],
+      { runtimeRequests: [{ id: "req_1", status: "resolved", decision: "decline" }] },
+    ),
+  );
+  expect(rows).toMatchObject([{ kind: "work", entries: [{ status: "declined" }] }]);
+});
+
 describe("findPendingApproval", () => {
   test("uses the approval card's prompt and offered decisions", () => {
     const approval = findPendingApproval(

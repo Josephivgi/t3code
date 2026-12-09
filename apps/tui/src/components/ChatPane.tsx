@@ -49,6 +49,8 @@ function workGlyph(status: WorkEntry["status"], theme: TuiTheme): { glyph: strin
       return { glyph: "◆", color: theme.warning };
     case "failed":
       return { glyph: "✕", color: theme.error };
+    case "declined":
+      return { glyph: "⊘", color: theme.textMuted };
     default:
       return { glyph: "✓", color: theme.success };
   }
@@ -506,7 +508,9 @@ export function ChatPane({
             <box key={option.label} width="100%" flexShrink={0}>
               <text>
                 <span fg={theme.accent}>{`[${idx + 1}] ${option.label}`}</span>
-                <span fg={theme.textMuted}>{`  ${option.description}`}</span>
+                {option.description && option.description !== option.label ? (
+                  <span fg={theme.textMuted}>{`  ${option.description}`}</span>
+                ) : null}
               </text>
             </box>
           ))}
