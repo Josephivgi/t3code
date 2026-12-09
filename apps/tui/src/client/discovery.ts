@@ -1,6 +1,6 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 export interface CliOptions {
   url?: string;
@@ -75,11 +75,11 @@ Options:
 }
 
 export function resolveT3BaseDir(override?: string): string {
-  const raw = override || process.env.T3CODE_HOME || path.join(os.homedir(), ".t3");
+  const raw = override || process.env.T3CODE_HOME || NodePath.join(NodeOS.homedir(), ".t3");
   if (raw.startsWith("~/")) {
-    return path.join(os.homedir(), raw.slice(2));
+    return NodePath.join(NodeOS.homedir(), raw.slice(2));
   }
-  return path.resolve(raw);
+  return NodePath.resolve(raw);
 }
 
 export function normalizeOrigin(input: string): string {
@@ -109,13 +109,13 @@ export function parsePairingInput(raw: string): { origin?: string; token: string
 }
 
 function getCredentialsPath(baseDir: string): string {
-  return path.join(baseDir, "tui-credentials.json");
+  return NodePath.join(baseDir, "tui-credentials.json");
 }
 
 export function loadSavedCredentials(baseDir: string): Record<string, SavedCredential> {
   const credPath = getCredentialsPath(baseDir);
   try {
-    const raw = fs.readFileSync(credPath, "utf8");
+    const raw = NodeFS.readFileSync(credPath, "utf8");
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as Record<string, SavedCredential>;
@@ -135,8 +135,8 @@ export function saveCredential(baseDir: string, origin: string, accessToken: str
     savedAt: new Date().toISOString(),
   };
   const credPath = getCredentialsPath(baseDir);
-  fs.mkdirSync(path.dirname(credPath), { recursive: true });
-  fs.writeFileSync(credPath, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
+  NodeFS.mkdirSync(NodePath.dirname(credPath), { recursive: true });
+  NodeFS.writeFileSync(credPath, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
 }
 
 export function clearCredential(baseDir: string, origin: string): void {
@@ -146,7 +146,7 @@ export function clearCredential(baseDir: string, origin: string): void {
   delete existing[normalized];
   const credPath = getCredentialsPath(baseDir);
   try {
-    fs.writeFileSync(credPath, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
+    NodeFS.writeFileSync(credPath, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
   } catch {
     // Ignore write failures on clear
   }
@@ -158,12 +158,12 @@ export function readRuntimeStateOrigin(baseDir: string): {
   serverVersion?: string;
 } | null {
   const candidates = [
-    path.join(baseDir, "userdata", "server-runtime-state.json"),
-    path.join(baseDir, "server-runtime-state.json"),
+    NodePath.join(baseDir, "userdata", "server-runtime-state.json"),
+    NodePath.join(baseDir, "server-runtime-state.json"),
   ];
   for (const candidate of candidates) {
     try {
-      const raw = fs.readFileSync(candidate, "utf8");
+      const raw = NodeFS.readFileSync(candidate, "utf8");
       const parsed = JSON.parse(raw) as {
         origin?: string;
         pid?: number;
@@ -272,7 +272,7 @@ export async function exchangePairingToken(
     requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
     client_label: "T3 Code TUI",
     client_device_type: "desktop",
-    client_os: os.platform(),
+    client_os: NodeOS.platform(),
   });
   const res = await fetch(`${normalized}/oauth/token`, {
     method: "POST",

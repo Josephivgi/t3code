@@ -1,37 +1,35 @@
 import type { ConnectionPhase, ToastMessage } from "../client/store.ts";
+import type { FocusArea } from "../layout.ts";
 import type { TuiTheme } from "../theme/themes.ts";
-
-export type FocusArea = "sidebar" | "chat" | "composer" | "inspector";
 
 interface StatusBarProps {
   theme: TuiTheme;
   phase: ConnectionPhase;
   origin: string | null;
   focus: FocusArea;
-  inspectorOpen: boolean;
   isRunning: boolean;
   toast: ToastMessage | null;
+  compact: boolean;
 }
+
+const FOCUS_HINTS: Record<FocusArea, string> = {
+  sidebar: "j/k move · Enter open · / search",
+  chat: "↑/↓ scroll · w work log · i type",
+  composer: "Enter send · Esc leave · / commands",
+  inspector: "1-4 tabs · j/k move · Enter open",
+};
 
 export function StatusBar({
   theme,
   phase,
   origin,
   focus,
-  inspectorOpen,
   isRunning,
   toast,
+  compact,
 }: StatusBarProps) {
-  const statusColor =
-    phase === "connected"
-      ? theme.success
-      : phase === "reconnecting" || phase === "connecting" || phase === "discovering"
-        ? theme.warning
-        : theme.error;
-
-  const statusSymbol = phase === "connected" ? "●" : "◌";
+  const connected = phase === "connected";
   const hostLabel = origin ? origin.replace(/^https?:\/\//, "") : "disconnected";
-
   const toastColor =
     toast?.kind === "error"
       ? theme.error
@@ -40,10 +38,9 @@ export function StatusBar({
         : toast?.kind === "success"
           ? theme.success
           : theme.info;
-
-  const hints = isRunning
-    ? "^P Palette ^O Model ^X Stop ^E Insp ^Q Quit"
-    : "^P Palette ^N New ^O Model ^B Side ^E Insp ? Help";
+  const globalHints = isRunning
+    ? "^X stop · ^P commands · ? help"
+    : "^P commands · ^N new · ? help";
 
   return (
     <box
@@ -51,24 +48,34 @@ export function StatusBar({
       width="100%"
       flexDirection="row"
       justifyContent="space-between"
-      alignItems="center"
       gap={2}
       overflow="hidden"
-      backgroundColor={theme.bgPanel}
+      backgroundColor={theme.bgElevated}
       paddingLeft={1}
       paddingRight={1}
     >
       <box flexDirection="row" gap={1} flexShrink={0}>
-        <text fg={statusColor}>{`${statusSymbol} ${hostLabel}`}</text>
-        <text fg={theme.textSubtle}>|</text>
-        <text fg={theme.accent}>{`[${focus.toUpperCase()}]`}</text>
-        {inspectorOpen ? <text fg={theme.textMuted}>insp:on</text> : null}
+        <text fg={connected ? theme.success : theme.warning} wrapMode="none">
+          {connected ? "●" : "◌"}
+        </text>
+        {compact ? null : (
+          <text fg={theme.textMuted} wrapMode="none">
+            {hostLabel}
+          </text>
+        )}
+        <text fg={theme.accent} wrapMode="none">
+          {focus}
+        </text>
       </box>
-      <box flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
+      <box flexDirection="row" flexShrink={1} overflow="hidden">
         {toast ? (
-          <text fg={toastColor}>{toast.text}</text>
+          <text fg={toastColor} wrapMode="none">
+            {toast.text}
+          </text>
         ) : (
-          <text fg={theme.textMuted}>{hints}</text>
+          <text fg={theme.textSubtle} wrapMode="none">
+            {compact ? globalHints : `${FOCUS_HINTS[focus]} · ${globalHints}`}
+          </text>
         )}
       </box>
     </box>

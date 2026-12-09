@@ -18,6 +18,8 @@ export interface TuiTheme {
   info: string;
   diffAdd: string;
   diffDel: string;
+  /** Dims the screen behind modals; the alpha channel blends with what is underneath. */
+  backdrop: string;
 }
 
 export const TUI_THEMES: Record<string, TuiTheme> = {
@@ -41,6 +43,7 @@ export const TUI_THEMES: Record<string, TuiTheme> = {
     info: "#61dafb",
     diffAdd: "#3dd68c",
     diffDel: "#f46868",
+    backdrop: "#000000a0",
   },
   "tokyo-night": {
     id: "tokyo-night",
@@ -62,6 +65,7 @@ export const TUI_THEMES: Record<string, TuiTheme> = {
     info: "#7dcfff",
     diffAdd: "#9ece6a",
     diffDel: "#f7768e",
+    backdrop: "#000000a0",
   },
   catppuccin: {
     id: "catppuccin",
@@ -83,6 +87,7 @@ export const TUI_THEMES: Record<string, TuiTheme> = {
     info: "#89dceb",
     diffAdd: "#a6e3a1",
     diffDel: "#f38ba8",
+    backdrop: "#000000a0",
   },
   gruvbox: {
     id: "gruvbox",
@@ -104,6 +109,7 @@ export const TUI_THEMES: Record<string, TuiTheme> = {
     info: "#83a598",
     diffAdd: "#b8bb26",
     diffDel: "#fb4934",
+    backdrop: "#000000a0",
   },
   solarized: {
     id: "solarized",
@@ -125,6 +131,7 @@ export const TUI_THEMES: Record<string, TuiTheme> = {
     info: "#2aa198",
     diffAdd: "#859900",
     diffDel: "#dc322f",
+    backdrop: "#000000a0",
   },
 };
 

@@ -1,79 +1,231 @@
+import type { SyntaxStyle } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import type {
   OrchestrationProjectShell,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   ProviderApprovalDecision,
+  RuntimeRequestId,
+  VcsRefreshStatusResult,
 } from "@t3tools/contracts";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
+import {
+  buildTimeline,
+  findActiveRun,
+  findPendingApproval,
+  findPendingUserInput,
+  type TimelineRow,
+  type WorkEntry,
+} from "../client/timeline.ts";
 import type { TuiTheme } from "../theme/themes.ts";
 
 interface ChatPaneProps {
   theme: TuiTheme;
+  syntaxStyle: SyntaxStyle;
+  compact: boolean;
   chatFocused: boolean;
   composerFocused: boolean;
   thread: OrchestrationV2ThreadShell | null;
   project: OrchestrationProjectShell | null;
   projection: OrchestrationV2ThreadProjection | null;
   loading: boolean;
-  vcsStatus: any | null;
+  vcsStatus: VcsRefreshStatusResult | null;
   onSendMessage: (text: string) => Promise<boolean>;
   onSlashCommand: (command: string) => void;
-  onStopRun: () => void;
-  onRespondApproval: (requestId: string, decision: ProviderApprovalDecision) => void;
+  onRespondApproval: (requestId: RuntimeRequestId, decision: ProviderApprovalDecision) => void;
+  onRespondUserInput: (requestId: RuntimeRequestId, answers: Record<string, unknown>) => void;
   onFocusComposer: () => void;
   onBlurComposer: () => void;
-  onOpenModelPicker: () => void;
-  onNewThread: () => void;
 }
 
-function summarizeTurnItem(item: any): { icon: string; label: string; detail?: string } {
-  const kind = item?.type ?? "event";
-  switch (kind) {
-    case "command_execution":
-    case "command":
-      return {
-        icon: "$",
-        label: item.command ?? item.title ?? "Run command",
-        detail: item.status ? `[${item.status}]` : undefined,
-      };
-    case "file_change":
-    case "file_edit":
-      return {
-        icon: "✎",
-        label: item.path ?? item.filePath ?? item.title ?? "Edit file",
-        detail: item.status ? `[${item.status}]` : undefined,
-      };
-    case "mcp_tool_call":
-    case "tool_call":
-      return {
-        icon: "⚙",
-        label: item.toolName ?? item.name ?? item.title ?? "Tool call",
-        detail: item.status ? `[${item.status}]` : undefined,
-      };
-    case "reasoning":
-      return {
-        icon: "◇",
-        label: "Reasoning",
-        detail:
-          typeof item.text === "string" ? item.text.slice(0, 80).replace(/\n/g, " ") : undefined,
-      };
-    case "web_search":
-      return {
-        icon: "⌕",
-        label: item.query ?? "Web search",
-      };
+const COMPACT_WORK_ENTRIES = 4;
+
+function workGlyph(status: WorkEntry["status"], theme: TuiTheme): { glyph: string; color: string } {
+  switch (status) {
+    case "running":
+      return { glyph: "●", color: theme.accent };
+    case "waiting":
+      return { glyph: "◆", color: theme.warning };
+    case "failed":
+      return { glyph: "✕", color: theme.error };
     default:
-      return {
-        icon: "•",
-        label: item.title ?? item.summary ?? kind,
-      };
+      return { glyph: "✓", color: theme.success };
+  }
+}
+
+function WorkGroup({
+  theme,
+  row,
+  expanded,
+}: {
+  theme: TuiTheme;
+  row: Extract<TimelineRow, { kind: "work" }>;
+  expanded: boolean;
+}) {
+  const hasActive = row.entries.some((e) => e.status === "running" || e.status === "waiting");
+  const visible = expanded || hasActive ? row.entries : row.entries.slice(-COMPACT_WORK_ENTRIES);
+  const folded = row.entries.length - visible.length + row.hiddenCount;
+  const failures = row.entries.filter((e) => e.status === "failed").length;
+
+  return (
+    <box flexDirection="column" width="100%" paddingLeft={1}>
+      <box flexDirection="row" gap={1} height={1}>
+        <text fg={theme.textSubtle} wrapMode="none">
+          {`┌ ${row.entries.length} step${row.entries.length === 1 ? "" : "s"}`}
+        </text>
+        {failures > 0 ? <text fg={theme.error} wrapMode="none">{`${failures} failed`}</text> : null}
+        {folded > 0 ? (
+          <text fg={theme.textSubtle} wrapMode="none">{`· ${folded} earlier hidden (w)`}</text>
+        ) : null}
+      </box>
+      {visible.map((entry) => {
+        const { glyph, color } = workGlyph(entry.status, theme);
+        return (
+          <box key={entry.id} height={1} width="100%" overflow="hidden">
+            <text wrapMode="none">
+              <span fg={theme.textSubtle}>{"│ "}</span>
+              <span fg={color}>{glyph}</span>
+              <span fg={theme.info}>{` ${entry.icon} `}</span>
+              <span fg={entry.status === "failed" ? theme.error : theme.textMuted}>
+                {entry.label}
+              </span>
+              {entry.detail ? <span fg={theme.textSubtle}>{`  ${entry.detail}`}</span> : null}
+            </text>
+          </box>
+        );
+      })}
+    </box>
+  );
+}
+
+function TimelineRowView({
+  theme,
+  syntaxStyle,
+  row,
+  workExpanded,
+  agentLabel,
+}: {
+  theme: TuiTheme;
+  syntaxStyle: SyntaxStyle;
+  row: TimelineRow;
+  workExpanded: boolean;
+  agentLabel: string;
+}) {
+  switch (row.kind) {
+    case "user":
+      return (
+        <box
+          flexDirection="column"
+          width="100%"
+          border={["left"]}
+          borderStyle="heavy"
+          borderColor={theme.accent}
+          backgroundColor={theme.bgPanel}
+          paddingLeft={1}
+          paddingRight={1}
+        >
+          <text fg={theme.accent}>
+            <strong>You</strong>
+            {row.attachmentCount > 0 ? (
+              <span fg={theme.textSubtle}>{` · ${row.attachmentCount} attachment(s)`}</span>
+            ) : null}
+          </text>
+          <text fg={theme.text}>{row.text}</text>
+        </box>
+      );
+    case "assistant":
+      return (
+        <box flexDirection="column" width="100%" paddingLeft={1} paddingRight={1}>
+          <text fg={theme.success}>
+            <strong>{agentLabel}</strong>
+            {row.streaming ? <span fg={theme.textSubtle}> · writing…</span> : null}
+          </text>
+          {row.text ? (
+            <markdown
+              content={row.text}
+              syntaxStyle={syntaxStyle}
+              streaming={row.streaming}
+              conceal
+              fg={theme.text}
+              width="100%"
+            />
+          ) : (
+            <text fg={theme.textSubtle}>▍</text>
+          )}
+        </box>
+      );
+    case "work":
+      return <WorkGroup theme={theme} row={row} expanded={workExpanded} />;
+    case "notice": {
+      const color =
+        row.level === "error" ? theme.error : row.level === "warning" ? theme.warning : theme.info;
+      const glyph = row.level === "error" ? "✕" : row.level === "warning" ? "!" : "i";
+      return (
+        <box flexDirection="row" gap={1} width="100%" paddingLeft={1} paddingRight={1}>
+          <text fg={color}>{glyph}</text>
+          <text fg={color} flexShrink={1}>
+            {row.text}
+          </text>
+        </box>
+      );
+    }
+    case "plan":
+      return (
+        <box
+          flexDirection="column"
+          width="100%"
+          border
+          borderStyle="rounded"
+          borderColor={theme.warning}
+          title=" Proposed plan "
+          paddingLeft={1}
+          paddingRight={1}
+        >
+          <markdown
+            content={row.text}
+            syntaxStyle={syntaxStyle}
+            streaming={row.streaming}
+            conceal
+            fg={theme.text}
+            width="100%"
+          />
+        </box>
+      );
+    case "todo":
+      return (
+        <box flexDirection="column" width="100%" paddingLeft={1}>
+          <text fg={theme.textSubtle}>Plan</text>
+          {row.steps.map((step) => (
+            <box key={step.id} flexDirection="row" gap={1}>
+              <text
+                fg={
+                  step.status === "completed"
+                    ? theme.success
+                    : step.status === "running"
+                      ? theme.accent
+                      : theme.textSubtle
+                }
+              >
+                {step.status === "completed" ? "[x]" : step.status === "running" ? "[~]" : "[ ]"}
+              </text>
+              <text
+                fg={step.status === "completed" ? theme.textSubtle : theme.textMuted}
+                flexShrink={1}
+              >
+                {step.text}
+              </text>
+            </box>
+          ))}
+        </box>
+      );
   }
 }
 
 export function ChatPane({
   theme,
+  syntaxStyle,
+  compact,
   chatFocused,
   composerFocused,
   thread,
@@ -83,44 +235,47 @@ export function ChatPane({
   vcsStatus,
   onSendMessage,
   onSlashCommand,
-  onStopRun,
   onRespondApproval,
+  onRespondUserInput,
   onFocusComposer,
   onBlurComposer,
-  onOpenModelPicker,
-  onNewThread,
 }: ChatPaneProps) {
   const [draft, setDraft] = useState("");
-  const [showWorkLog, setShowWorkLog] = useState(true);
+  const [workExpanded, setWorkExpanded] = useState(false);
+  const [inputAnswers, setInputAnswers] = useState<{
+    requestId: string;
+    answers: Record<string, string>;
+  } | null>(null);
 
-  const pendingRequests = (projection?.runtimeRequests ?? []).filter((r) => r.status === "pending");
-  const firstPendingApproval = pendingRequests.find(
-    (r) =>
-      r.kind === "command" ||
-      r.kind === "file-read" ||
-      r.kind === "file-change" ||
-      r.kind === "permission" ||
-      r.kind === "mcp-elicitation",
-  );
-
-  const activeRun = projection?.runs.find(
-    (r) =>
-      r.status === "running" ||
-      r.status === "starting" ||
-      r.status === "preparing" ||
-      r.status === "waiting",
-  );
+  const timeline = useMemo(() => buildTimeline(projection), [projection]);
+  const approval = useMemo(() => findPendingApproval(projection), [projection]);
+  const userInput = useMemo(() => findPendingUserInput(projection), [projection]);
+  const activeRun = findActiveRun(projection);
   const isRunning =
     Boolean(activeRun) || thread?.status === "running" || thread?.status === "starting";
 
+  const collected =
+    userInput && inputAnswers?.requestId === userInput.requestId ? inputAnswers.answers : {};
+  const currentQuestion = userInput?.questions.find((q) => collected[q.id] === undefined) ?? null;
+
+  const answerQuestion = (optionIndex: number) => {
+    if (!userInput || !currentQuestion) return;
+    const option = currentQuestion.options[optionIndex];
+    if (!option) return;
+    const next = { ...collected, [currentQuestion.id]: option.label };
+    if (userInput.questions.every((q) => next[q.id] !== undefined)) {
+      setInputAnswers(null);
+      onRespondUserInput(userInput.requestId, next);
+    } else {
+      setInputAnswers({ requestId: userInput.requestId, answers: next });
+    }
+  };
+
   useKeyboard((key) => {
     if (composerFocused) {
-      if (key.name === "escape") {
-        onBlurComposer();
-      }
+      if (key.name === "escape") onBlurComposer();
       return;
     }
-
     if (!chatFocused) return;
 
     if (key.name === "i" || key.name === "return") {
@@ -128,22 +283,24 @@ export function ChatPane({
       return;
     }
     if (key.name === "w") {
-      setShowWorkLog((prev) => !prev);
+      setWorkExpanded((prev) => !prev);
       return;
     }
-    if (firstPendingApproval) {
-      if (key.name === "a") {
-        onRespondApproval(firstPendingApproval.id, "accept");
-        return;
-      }
-      if (key.name === "s") {
-        onRespondApproval(firstPendingApproval.id, "acceptForSession");
-        return;
-      }
-      if (key.name === "d") {
-        onRespondApproval(firstPendingApproval.id, "decline");
-        return;
-      }
+    const digit = /^[1-9]$/.test(key.name) ? Number(key.name) - 1 : -1;
+    if (approval) {
+      const picked =
+        digit >= 0
+          ? approval.decisions[digit]
+          : key.name === "y"
+            ? approval.decisions.find((d) => d.decision === "accept")
+            : key.name === "n"
+              ? approval.decisions.find((d) => d.decision === "decline")
+              : undefined;
+      if (picked) onRespondApproval(approval.requestId, picked.decision);
+      return;
+    }
+    if (currentQuestion && digit >= 0) {
+      answerQuestion(digit);
     }
   });
 
@@ -151,7 +308,6 @@ export function ChatPane({
     const trimmed = value.trim();
     if (!trimmed) return;
     setDraft("");
-
     if (trimmed.startsWith("/")) {
       onSlashCommand(trimmed);
       return;
@@ -159,26 +315,26 @@ export function ChatPane({
     await onSendMessage(trimmed);
   };
 
-  const messages = projection?.messages ?? [];
-  const visibleItems = projection?.visibleTurnItems ?? [];
-  const branchName = thread?.branch ?? vcsStatus?.branch ?? vcsStatus?.refName ?? null;
-  const modelLabel = thread?.modelSelection
-    ? thread.modelSelection.model
-    : "no model";
-  const modeLabel = thread?.interactionMode === "plan" ? "PLAN" : "BUILD";
-  const permLabel = thread?.runtimeMode === "approval-required" ? "ASK" : "FULL";
+  const branchName = thread?.branch ?? vcsStatus?.refName ?? null;
+  const dirty = vcsStatus?.hasWorkingTreeChanges ?? false;
+  const modelLabel = thread?.modelSelection.model ?? "";
+  const isPlan = thread?.interactionMode === "plan";
+  const isSupervised = thread?.runtimeMode === "approval-required";
+  const agentLabel = thread?.modelSelection.model ?? "Agent";
+  const blocked = Boolean(approval || currentQuestion);
 
   return (
     <box
       flexGrow={1}
+      flexShrink={1}
+      minWidth={30}
       height="100%"
       flexDirection="column"
       border
-      borderStyle="single"
+      borderStyle="rounded"
       borderColor={chatFocused || composerFocused ? theme.borderFocused : theme.border}
       backgroundColor={theme.bg}
     >
-      {/* Top thread header */}
       <box
         height={2}
         width="100%"
@@ -188,64 +344,55 @@ export function ChatPane({
         paddingRight={1}
         backgroundColor={theme.bgElevated}
       >
-        <box
-          height={1}
-          flexDirection="row"
-          justifyContent="space-between"
-          gap={1}
-          width="100%"
-          overflow="hidden"
-        >
+        <box height={1} flexDirection="row" justifyContent="space-between" gap={1} width="100%">
           <box height={1} flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
-            <text fg={isRunning ? theme.accent : theme.success}>{isRunning ? "●" : "○"}</text>
+            <text fg={isRunning ? theme.accent : theme.textSubtle} wrapMode="none">
+              {isRunning ? "●" : "○"}
+            </text>
             <text fg={theme.text} wrapMode="none">
-              <strong>{thread?.title ?? "Welcome to T3 Code Terminal"}</strong>
+              <strong>{thread?.title ?? "T3 Code"}</strong>
             </text>
-            {project ? (
-              <text fg={theme.textSubtle} wrapMode="none">{`(${project.title})`}</text>
+            {project && !compact ? (
+              <text fg={theme.textSubtle} wrapMode="none">{`· ${project.title}`}</text>
             ) : null}
           </box>
-          <box height={1} flexDirection="row" gap={1} flexShrink={0}>
-            {branchName ? (
-              <text fg={vcsStatus?.hasWorkingTreeChanges ? theme.warning : theme.info} wrapMode="none">
-                {`⎇ ${branchName}${vcsStatus?.hasWorkingTreeChanges ? "*" : ""}`}
+          {branchName ? (
+            <box height={1} flexShrink={0}>
+              <text fg={dirty ? theme.warning : theme.info} wrapMode="none">
+                {`⎇ ${branchName}${dirty ? "*" : ""}`}
               </text>
-            ) : null}
-          </box>
+            </box>
+          ) : null}
         </box>
-
-        <box
-          height={1}
-          flexDirection="row"
-          justifyContent="space-between"
-          gap={1}
-          width="100%"
-          overflow="hidden"
-        >
-          <box height={1} flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
-            <text fg={theme.accent} wrapMode="none">
-              {modelLabel}
+        <box height={1} flexDirection="row" justifyContent="space-between" gap={1} width="100%">
+          {thread ? (
+            <box height={1} flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
+              <text fg={theme.accent} wrapMode="none">
+                {modelLabel}
+              </text>
+              <text fg={isPlan ? theme.warning : theme.success} wrapMode="none">
+                {isPlan ? "plan" : "build"}
+              </text>
+              <text fg={isSupervised ? theme.warning : theme.textMuted} wrapMode="none">
+                {isSupervised ? "supervised" : "full access"}
+              </text>
+            </box>
+          ) : (
+            <text fg={theme.textSubtle} wrapMode="none">
+              Ctrl+N new thread
             </text>
+          )}
+          <box height={1} flexShrink={0}>
             <text
-              fg={thread?.interactionMode === "plan" ? theme.warning : theme.success}
+              fg={blocked ? theme.warning : isRunning ? theme.accent : theme.textSubtle}
               wrapMode="none"
             >
-              {`[${modeLabel}]`}
-            </text>
-            <text fg={theme.textMuted} wrapMode="none">{`[${permLabel}]`}</text>
-            <text fg={theme.textSubtle} wrapMode="none">
-              {showWorkLog ? "log:on" : "log:off"}
-            </text>
-          </box>
-          <box height={1} flexShrink={0}>
-            <text fg={isRunning ? theme.warning : theme.textSubtle} wrapMode="none">
-              {isRunning ? "Running (^X)" : "Ready"}
+              {blocked ? "Needs you" : isRunning ? "Working · ^X stop" : "Idle"}
             </text>
           </box>
         </box>
       </box>
 
-      {/* Main conversation timeline */}
       <scrollbox
         flexGrow={1}
         width="100%"
@@ -254,118 +401,106 @@ export function ChatPane({
         stickyStart="bottom"
         backgroundColor={theme.bg}
       >
-        <box flexDirection="column" width="100%" padding={1} gap={1}>
+        <box
+          flexDirection="column"
+          width="100%"
+          paddingLeft={1}
+          paddingRight={1}
+          paddingTop={1}
+          gap={1}
+        >
           {!thread ? (
-            <box flexDirection="column" gap={1} padding={2}>
+            <box flexDirection="column" gap={1} padding={1}>
               <text fg={theme.accent}>
-                <strong>T3 Code · OpenTUI Terminal</strong>
+                <strong>No thread selected</strong>
               </text>
               <text fg={theme.textMuted}>
-                Select a thread from the sidebar or press Ctrl+N to start a new coding session.
-              </text>
-              <text fg={theme.textSubtle}>
-                Type a message below or use slash commands: /new, /model, /plan, /diff, /files,
-                /term, /branch, /theme
+                Pick a thread in the sidebar, or press Ctrl+N to start one.
               </text>
             </box>
-          ) : loading && messages.length === 0 ? (
-            <text fg={theme.textMuted}>Loading thread history...</text>
-          ) : messages.length === 0 ? (
+          ) : loading && timeline.length === 0 ? (
+            <text fg={theme.textMuted}>Loading thread…</text>
+          ) : timeline.length === 0 ? (
             <box flexDirection="column" gap={1} padding={1}>
-              <text fg={theme.textMuted}>
-                Thread is empty. Ask your coding agent anything below.
+              <text fg={theme.text}>
+                <strong>Start the conversation</strong>
               </text>
+              <text fg={theme.textMuted}>Type a message below and press Enter.</text>
               <text fg={theme.textSubtle}>
-                Shortcuts: Ctrl+O switch model · Ctrl+E toggle Diff/Git/Files/Terminal · Ctrl+P
-                command palette
+                Ctrl+O model · /plan plan mode · Ctrl+E inspector · Ctrl+P commands
               </text>
             </box>
           ) : (
-            <>
-              {messages.map((msg) => {
-                const isUser = msg.role === "user";
-                const isSystem = msg.role === "system";
-                const label = isUser ? "YOU" : isSystem ? "SYSTEM" : "ASSISTANT";
-                const labelColor = isUser ? theme.accent : isSystem ? theme.warning : theme.success;
-
-                return (
-                  <box
-                    key={msg.id}
-                    flexDirection="column"
-                    width="100%"
-                    border={["left"]}
-                    borderColor={labelColor}
-                    backgroundColor={isUser ? theme.bgPanel : theme.bg}
-                    paddingLeft={1}
-                    paddingRight={1}
-                  >
-                    <box flexDirection="row" justifyContent="space-between">
-                      <text fg={labelColor}>
-                        <strong>{label}</strong>
-                      </text>
-                      {msg.streaming ? <text fg={theme.warning}>streaming...</text> : null}
-                    </box>
-                    <text fg={theme.text}>{msg.text || (msg.streaming ? "▌" : "")}</text>
-                  </box>
-                );
-              })}
-
-              {showWorkLog && visibleItems.length > 0 ? (
-                <box
-                  flexDirection="column"
-                  border
-                  borderStyle="single"
-                  borderColor={theme.border}
-                  backgroundColor={theme.bgPanel}
-                  paddingLeft={1}
-                  paddingRight={1}
-                >
-                  <text fg={theme.textSubtle}>{`Activity (${visibleItems.length} items)`}</text>
-                  {visibleItems.slice(-12).map((entry: any, idx: number) => {
-                    const summary = summarizeTurnItem(entry?.item ?? entry);
-                    return (
-                      <box key={`${entry?.id ?? idx}`} flexDirection="row" gap={1}>
-                        <text fg={theme.info}>{summary.icon}</text>
-                        <text fg={theme.textMuted}>{summary.label}</text>
-                        {summary.detail ? (
-                          <text fg={theme.textSubtle}>{summary.detail}</text>
-                        ) : null}
-                      </box>
-                    );
-                  })}
-                </box>
-              ) : null}
-            </>
+            timeline.map((row) => (
+              <TimelineRowView
+                key={row.id}
+                theme={theme}
+                syntaxStyle={syntaxStyle}
+                row={row}
+                workExpanded={workExpanded}
+                agentLabel={agentLabel}
+              />
+            ))
           )}
         </box>
       </scrollbox>
 
-      {/* Pending approval banner */}
-      {firstPendingApproval ? (
+      {approval ? (
         <box
           flexDirection="column"
           border
           borderStyle="rounded"
           borderColor={theme.warning}
           backgroundColor={theme.bgElevated}
+          title=" Approval needed "
           paddingLeft={1}
           paddingRight={1}
         >
-          <text fg={theme.warning}>
-            <strong>{`◆ Approval required (${firstPendingApproval.kind})`}</strong>
-          </text>
           <text fg={theme.text}>
-            {(firstPendingApproval as any).title ??
-              (firstPendingApproval as any).detail ??
-              "Agent requested permission to proceed"}
+            <strong>{approval.title}</strong>
           </text>
-          <text fg={theme.accent}>
-            [a] Approve once · [s] Approve for session · [d] Decline (press Esc from input first)
+          {approval.detail ? <text fg={theme.textMuted}>{approval.detail}</text> : null}
+          <text>
+            {approval.decisions.map((d, idx) => (
+              <span key={d.decision} fg={d.decision === "decline" ? theme.error : theme.accent}>
+                {`${idx === 0 ? "" : "   "}[${idx + 1}] ${d.label}`}
+              </span>
+            ))}
+          </text>
+          <text fg={theme.textSubtle}>
+            {chatFocused ? "Press a number (y/n also work)" : "Press Esc, then a number"}
+          </text>
+        </box>
+      ) : currentQuestion && userInput ? (
+        <box
+          flexDirection="column"
+          border
+          borderStyle="rounded"
+          borderColor={theme.info}
+          backgroundColor={theme.bgElevated}
+          title={` ${currentQuestion.header} `}
+          paddingLeft={1}
+          paddingRight={1}
+        >
+          <text fg={theme.text}>
+            <strong>{currentQuestion.question}</strong>
+          </text>
+          {currentQuestion.options.slice(0, 9).map((option, idx) => (
+            <text key={option.label} fg={theme.textMuted}>
+              <span fg={theme.accent}>{`[${idx + 1}] ${option.label}`}</span>
+              {` ${option.description}`}
+            </text>
+          ))}
+          <text fg={theme.textSubtle}>
+            {`${chatFocused ? "Press a number" : "Press Esc, then a number"}${
+              userInput.questions.length > 1
+                ? ` · question ${Object.keys(collected).length + 1} of ${userInput.questions.length}`
+                : ""
+            }`}
           </text>
         </box>
       ) : null}
 
-      {/* Composer */}
       <box
         height={3}
         width="100%"
@@ -385,12 +520,19 @@ export function ChatPane({
             value={draft}
             focused={composerFocused}
             placeholder={
-              isRunning
-                ? "Queue a follow-up message, or press Ctrl+X to stop..."
-                : "Message T3 Code (or /model, /plan, /diff, /term, /help)..."
+              !thread
+                ? "Message to start a new thread…"
+                : isRunning
+                  ? "Queue a follow-up…"
+                  : compact
+                    ? "Message…"
+                    : "Message the agent, or type / for commands"
             }
             textColor={theme.text}
+            focusedTextColor={theme.text}
             backgroundColor={theme.bgPanel}
+            focusedBackgroundColor={theme.bgPanel}
+            placeholderColor={theme.textSubtle}
             onInput={(v: string) => setDraft(v)}
             onSubmit={(v: string) => {
               void handleSubmit(v);

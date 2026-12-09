@@ -18,12 +18,15 @@ import type {
   ProviderInteractionMode,
   ReviewDiffPreviewResult,
   RuntimeMode,
+  RuntimeRequestId,
   ServerConfig,
   ServerProvider,
   ThreadId,
   VcsListRefsResult,
+  VcsRefreshStatusResult,
 } from "@t3tools/contracts";
-import * as path from "node:path";
+import * as Cause from "effect/Cause";
+import * as NodePath from "node:path";
 
 import {
   clearCredential,
@@ -70,18 +73,23 @@ export interface TuiStoreState {
   serverConfig: ServerConfig | null;
   projects: OrchestrationProjectShell[];
   threads: OrchestrationV2ThreadShell[];
+  /** Loaded only while the sidebar shows archived threads; the shell stream omits them. */
+  archivedThreads: OrchestrationV2ThreadShell[] | null;
   selectedThreadId: ThreadId | null;
   threadProjection: OrchestrationV2ThreadProjection | null;
   threadLoading: boolean;
-  vcsStatus: any | null;
+  vcsStatus: VcsRefreshStatusResult | null;
   vcsRefs: VcsListRefsResult | null;
+  vcsLoading: boolean;
   diffPreview: ReviewDiffPreviewResult | null;
   diffLoading: boolean;
   projectFiles: ReadonlyArray<ProjectEntry>;
   filesLoading: boolean;
+  filesDirectory: string | null;
   previewFile: { path: string; content: string } | null;
   terminal: TerminalBufferState | null;
   toast: ToastMessage | null;
+  reconnectAt: number | null;
 }
 
 function createId<T extends string>(prefix: string): T {
@@ -89,8 +97,19 @@ function createId<T extends string>(prefix: string): T {
   return `${prefix}_${rand}` as T;
 }
 
-function nowIso(): string {
-  return new Date().toISOString();
+/** Turns RPC failures (often Effect causes) into one readable sentence. */
+export function describeError(err: unknown): string {
+  const value = Cause.isCause(err) ? Cause.squash(err) : err;
+  const raw =
+    value instanceof Error
+      ? value.message
+      : typeof value === "object" && value !== null && "message" in value
+        ? String((value as { message: unknown }).message)
+        : String(value);
+  if (/SocketCloseError|Connection ended|ECONNREFUSED|socket hang up/i.test(raw)) {
+    return "Lost connection to the server";
+  }
+  return raw.replace(/^~?[\w/@.-]*Error: /, "").trim() || "Unknown error";
 }
 
 function stripAnsiForDisplay(input: string): string {
@@ -100,6 +119,11 @@ function stripAnsiForDisplay(input: string): string {
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n");
+}
+
+function firstLineTitle(text: string): string {
+  const line = (text.split(/\r?\n/, 1)[0] ?? text).trim();
+  return line.length > 80 ? line.slice(0, 80).trimEnd() : line;
 }
 
 function getDefaultModelSelection(config: ServerConfig | null): ModelSelection {
@@ -131,6 +155,7 @@ export class T3TuiStore {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private toastSeq = 0;
   private currentAccessToken: string | undefined;
+  private reconnectAttempt = 0;
   private destroyed = false;
 
   constructor(baseDir: string) {
@@ -143,18 +168,22 @@ export class T3TuiStore {
       serverConfig: null,
       projects: [],
       threads: [],
+      archivedThreads: null,
       selectedThreadId: null,
       threadProjection: null,
       threadLoading: false,
       vcsStatus: null,
       vcsRefs: null,
+      vcsLoading: false,
       diffPreview: null,
       diffLoading: false,
       projectFiles: [],
       filesLoading: false,
+      filesDirectory: null,
       previewFile: null,
       terminal: null,
       toast: null,
+      reconnectAt: null,
     };
   }
 
@@ -221,7 +250,11 @@ export class T3TuiStore {
     await this.connectToServer(targetOrigin, suppliedToken);
   }
 
-  async connectToServer(rawOrigin: string, rawTokenOrPair?: string): Promise<void> {
+  async connectToServer(
+    rawOrigin: string,
+    rawTokenOrPair?: string,
+    options: { reconnect?: boolean } = {},
+  ): Promise<void> {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -236,11 +269,11 @@ export class T3TuiStore {
       token = parsed.token;
     }
 
-    this.setState({
-      phase: "connecting",
-      origin,
-      connectionError: null,
-    });
+    this.setState(
+      options.reconnect
+        ? { phase: "reconnecting", origin }
+        : { phase: "connecting", origin, connectionError: null },
+    );
 
     const savedCreds = loadSavedCredentials(this.state.baseDir);
     let accessToken = token || savedCreds[origin]?.accessToken;
@@ -258,7 +291,7 @@ export class T3TuiStore {
           ticketResult = await mintWebSocketTicket(origin, accessToken);
         } catch (exchangeErr) {
           // If exchange failed, surface the error clearly
-          const msg = exchangeErr instanceof Error ? exchangeErr.message : String(exchangeErr);
+          const msg = describeError(exchangeErr);
           this.setState({
             phase: "pairing-required",
             origin,
@@ -289,14 +322,20 @@ export class T3TuiStore {
 
       await this.rpc.connect({ origin, wsTicket: ticketResult.ticket });
       this.startSubscriptions();
+      this.reconnectAttempt = 0;
       this.setState({
         phase: "connected",
         origin,
         connectionError: null,
+        reconnectAt: null,
       });
-      this.notify(`Connected to ${origin}`, "success");
+      this.notify(options.reconnect ? "Reconnected" : `Connected to ${origin}`, "success");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = describeError(err);
+      if (options.reconnect && !this.destroyed) {
+        this.scheduleReconnect(origin, msg);
+        return;
+      }
       this.setState({
         phase: "pairing-required",
         origin,
@@ -350,7 +389,7 @@ export class T3TuiStore {
       (item) => this.handleShellItem(item),
       (err) => {
         if (this.destroyed) return;
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = describeError(err);
         this.handleDisconnect(msg);
       },
       () => {
@@ -361,20 +400,36 @@ export class T3TuiStore {
   }
 
   private handleDisconnect(reason: string): void {
-    if (this.destroyed || this.state.phase === "pairing-required") return;
+    if (this.destroyed || this.state.phase !== "connected") return;
     this.stopSubscriptions();
+    void this.rpc.disconnect();
+    if (this.state.origin) {
+      this.reconnectAttempt = 0;
+      this.scheduleReconnect(this.state.origin, reason);
+    }
+  }
+
+  private scheduleReconnect(origin: string, reason: string): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    const delayMs = Math.min(15_000, 1_000 * 2 ** this.reconnectAttempt);
+    this.reconnectAttempt += 1;
     this.setState({
       phase: "reconnecting",
       connectionError: reason,
+      reconnectAt: Date.now() + delayMs,
     });
-    if (this.state.origin) {
-      const retryOrigin = this.state.origin;
-      this.reconnectTimer = setTimeout(() => {
-        if (!this.destroyed) {
-          void this.connectToServer(retryOrigin, this.currentAccessToken);
-        }
-      }, 2500);
-    }
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.destroyed) {
+        void this.connectToServer(origin, this.currentAccessToken, { reconnect: true });
+      }
+    }, delayMs);
+  }
+
+  reconnectNow(): void {
+    const origin = this.state.origin;
+    if (!origin || this.state.phase !== "reconnecting") return;
+    void this.connectToServer(origin, this.currentAccessToken, { reconnect: true });
   }
 
   private handleShellItem(item: OrchestrationV2ShellStreamItem): void {
@@ -412,7 +467,7 @@ export class T3TuiStore {
         if (nextSelected && nextSelected !== this.state.selectedThreadId) {
           this.selectThread(nextSelected);
         } else if (nextSelected && !this.unsubThread) {
-          this.selectThread(nextSelected);
+          this.subscribeToThread(nextSelected);
         }
         break;
       }
@@ -485,9 +540,21 @@ export class T3TuiStore {
       vcsRefs: null,
       diffPreview: null,
       projectFiles: [],
+      filesDirectory: null,
       previewFile: null,
     });
 
+    this.subscribeToThread(threadId);
+
+    const cwd = this.getActiveCwd(threadId);
+    if (cwd) {
+      void this.refreshVcsForCwd(cwd);
+    }
+  }
+
+  /** Re-subscribes without clearing what is on screen; the next snapshot replaces it. */
+  private subscribeToThread(threadId: ThreadId): void {
+    this.clearThreadSubscription();
     if (!this.rpc.isConnected()) return;
 
     this.unsubThread = this.rpc.subscribeThread(
@@ -496,19 +563,10 @@ export class T3TuiStore {
       (err) => {
         if (this.state.selectedThreadId === threadId) {
           this.setState({ threadLoading: false });
-          this.notify(
-            `Thread stream error: ${err instanceof Error ? err.message : String(err)}`,
-            "error",
-          );
+          this.notify(`Thread stream error: ${describeError(err)}`, "error");
         }
       },
     );
-
-    // Also load VCS status for this thread's workspace
-    const cwd = this.getActiveCwd(threadId);
-    if (cwd) {
-      void this.refreshVcsForCwd(cwd);
-    }
   }
 
   private handleThreadItem(threadId: ThreadId, item: OrchestrationV2ThreadStreamItem): void {
@@ -537,8 +595,7 @@ export class T3TuiStore {
         if (updated) {
           this.setState({ threadProjection: updated });
         } else {
-          // Resync if offset mismatched
-          this.selectThread(threadId);
+          this.subscribeToThread(threadId);
         }
         break;
       }
@@ -551,7 +608,11 @@ export class T3TuiStore {
 
   getActiveThreadShell(threadId = this.state.selectedThreadId): OrchestrationV2ThreadShell | null {
     if (!threadId) return null;
-    return this.state.threads.find((t) => t.id === threadId) ?? null;
+    return (
+      this.state.threads.find((t) => t.id === threadId) ??
+      this.state.archivedThreads?.find((t) => t.id === threadId) ??
+      null
+    );
   }
 
   getProjectForThread(threadId = this.state.selectedThreadId): OrchestrationProjectShell | null {
@@ -594,16 +655,13 @@ export class T3TuiStore {
         interactionMode: options.interactionMode ?? "default",
         branch: options.branch ?? null,
         worktreePath: null,
-      } as any);
+      });
 
       this.selectThread(threadId);
       this.notify("Created new thread", "success");
       return threadId;
     } catch (err) {
-      this.notify(
-        `Failed to create thread: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Failed to create thread: ${describeError(err)}`, "error");
       return null;
     }
   }
@@ -646,20 +704,19 @@ export class T3TuiStore {
         threadId,
         messageId: createId<MessageId>("msg"),
         text: trimmed,
+        titleSeed: firstLineTitle(trimmed),
         attachments: [],
         modelSelection: thread?.modelSelection ?? getDefaultModelSelection(this.state.serverConfig),
-        runtimeMode: thread?.runtimeMode ?? "full-access",
-        interactionMode: thread?.interactionMode ?? "default",
         dispatchMode:
           isRunning && activeRun ? { type: "queue_after_active" } : { type: "start_immediately" },
-      } as any);
+      });
 
       if (isRunning) {
         this.notify("Queued message after active run", "info");
       }
       return true;
     } catch (err) {
-      this.notify(`Send failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Send failed: ${describeError(err)}`, "error");
       return false;
     }
   }
@@ -672,14 +729,17 @@ export class T3TuiStore {
         type: "thread.stop",
         commandId: createId<CommandId>("cmd"),
         threadId,
-      } as any);
+      });
       this.notify("Stopped active run", "warning");
     } catch (err) {
-      this.notify(`Stop failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Stop failed: ${describeError(err)}`, "error");
     }
   }
 
-  async respondApproval(requestId: string, decision: ProviderApprovalDecision): Promise<void> {
+  async respondApproval(
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ): Promise<void> {
     const threadId = this.state.selectedThreadId;
     if (!threadId) return;
     try {
@@ -688,18 +748,18 @@ export class T3TuiStore {
         commandId: createId<CommandId>("cmd"),
         threadId,
         requestId,
-        response: { type: "approval", decision },
-      } as any);
+        decision,
+      });
       this.notify(`Approval: ${decision}`, "success");
     } catch (err) {
-      this.notify(
-        `Approval response failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Approval response failed: ${describeError(err)}`, "error");
     }
   }
 
-  async respondUserInput(requestId: string, answers: Record<string, unknown>): Promise<void> {
+  async respondUserInput(
+    requestId: RuntimeRequestId,
+    answers: Record<string, unknown>,
+  ): Promise<void> {
     const threadId = this.state.selectedThreadId;
     if (!threadId) return;
     try {
@@ -708,11 +768,11 @@ export class T3TuiStore {
         commandId: createId<CommandId>("cmd"),
         threadId,
         requestId,
-        response: { type: "user-input", answers },
-      } as any);
+        answers,
+      });
       this.notify("Sent response to agent", "success");
     } catch (err) {
-      this.notify(`Response failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Response failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -725,13 +785,10 @@ export class T3TuiStore {
         commandId: createId<CommandId>("cmd"),
         threadId,
         modelSelection,
-      } as any);
+      });
       this.notify(`Model -> ${modelSelection.instanceId}:${modelSelection.model}`, "success");
     } catch (err) {
-      this.notify(
-        `Model change failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Model change failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -745,13 +802,10 @@ export class T3TuiStore {
         commandId: createId<CommandId>("cmd"),
         threadId: thread.id,
         interactionMode: next,
-      } as any);
+      });
       this.notify(`Mode -> ${next === "plan" ? "Plan" : "Build"}`, "info");
     } catch (err) {
-      this.notify(
-        `Mode change failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Mode change failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -766,16 +820,13 @@ export class T3TuiStore {
         commandId: createId<CommandId>("cmd"),
         threadId: thread.id,
         runtimeMode: next,
-      } as any);
+      });
       this.notify(
         `Permissions -> ${next === "full-access" ? "Full Access" : "Supervised"}`,
         "info",
       );
     } catch (err) {
-      this.notify(
-        `Permission mode change failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Permission mode change failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -788,10 +839,10 @@ export class T3TuiStore {
         commandId: createId<CommandId>("cmd"),
         threadId,
         title: trimmed,
-      } as any);
+      });
       this.notify(`Renamed thread to "${trimmed}"`, "success");
     } catch (err) {
-      this.notify(`Rename failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Rename failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -803,10 +854,10 @@ export class T3TuiStore {
         type: thread.pinnedAt ? "thread.unpin" : "thread.pin",
         commandId: createId<CommandId>("cmd"),
         threadId,
-      } as any);
+      });
       this.notify(thread.pinnedAt ? "Unpinned thread" : "Pinned thread", "info");
     } catch (err) {
-      this.notify(`Pin failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Pin failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -818,11 +869,25 @@ export class T3TuiStore {
         type: thread.archivedAt ? "thread.unarchive" : "thread.archive",
         commandId: createId<CommandId>("cmd"),
         threadId,
-      } as any);
+      });
       this.notify(thread.archivedAt ? "Unarchived thread" : "Archived thread", "info");
+      if (this.state.archivedThreads) void this.loadArchivedThreads();
     } catch (err) {
-      this.notify(`Archive failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Archive failed: ${describeError(err)}`, "error");
     }
+  }
+
+  async loadArchivedThreads(): Promise<void> {
+    try {
+      const snapshot = await this.rpc.getArchivedShellSnapshot();
+      this.setState({ archivedThreads: snapshot.threads.filter((t) => t.deletedAt === null) });
+    } catch (err) {
+      this.notify(`Could not load archived threads: ${describeError(err)}`, "error");
+    }
+  }
+
+  hideArchivedThreads(): void {
+    this.setState({ archivedThreads: null });
   }
 
   async addProject(workspaceRoot: string, title?: string): Promise<void> {
@@ -833,29 +898,32 @@ export class T3TuiStore {
         commandId: createId<CommandId>("cmd"),
         projectId: createId<ProjectId>("proj"),
         workspaceRoot: resolved,
-        title: title?.trim() || path.basename(resolved) || resolved,
+        title: title?.trim() || NodePath.basename(resolved) || resolved,
       });
-      this.notify(`Added project ${path.basename(resolved)}`, "success");
+      this.notify(`Added project ${NodePath.basename(resolved)}`, "success");
     } catch (err) {
-      this.notify(
-        `Add project failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Add project failed: ${describeError(err)}`, "error");
     }
   }
 
   async refreshVcsForCwd(cwd: string): Promise<void> {
+    this.setState({ vcsLoading: true });
     try {
       const [status, refs] = await Promise.all([
         this.rpc.refreshVcsStatus(cwd).catch(() => null),
         this.rpc.listVcsRefs(cwd).catch(() => null),
       ]);
       if (this.getActiveCwd() === cwd) {
-        this.setState({ vcsStatus: status, vcsRefs: refs });
+        this.setState({
+          vcsStatus: status && !("omitted" in status) ? status : null,
+          vcsRefs: refs,
+          vcsLoading: false,
+        });
       }
     } catch {
       // Non-git directory is fine
     }
+    if (this.getActiveCwd() === cwd && this.state.vcsLoading) this.setState({ vcsLoading: false });
   }
 
   async switchBranch(branch: string): Promise<void> {
@@ -866,7 +934,7 @@ export class T3TuiStore {
       await this.refreshVcsForCwd(cwd);
       this.notify(`Switched to branch ${branch}`, "success");
     } catch (err) {
-      this.notify(`Checkout failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Checkout failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -878,10 +946,7 @@ export class T3TuiStore {
       await this.refreshVcsForCwd(cwd);
       this.notify(`Created branch ${branch.trim()}`, "success");
     } catch (err) {
-      this.notify(
-        `Create branch failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Create branch failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -893,7 +958,7 @@ export class T3TuiStore {
       await this.refreshVcsForCwd(cwd);
       this.notify("Pulled latest changes", "success");
     } catch (err) {
-      this.notify(`Git pull failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Git pull failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -906,7 +971,7 @@ export class T3TuiStore {
       this.setState({ diffPreview: preview, diffLoading: false });
     } catch (err) {
       this.setState({ diffLoading: false });
-      this.notify(`Diff load failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Diff load failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -916,13 +981,22 @@ export class T3TuiStore {
     this.setState({ filesLoading: true });
     try {
       const entries = await this.rpc.listProjectEntries(cwd, directoryPath);
-      this.setState({ projectFiles: entries, filesLoading: false });
+      const parent = directoryPath?.replace(/[\\/]+$/, "") ?? "";
+      const children = entries.filter((entry) => {
+        const idx = entry.path.lastIndexOf("/");
+        return (idx === -1 ? "" : entry.path.slice(0, idx)) === parent;
+      });
+      const sorted = children.sort((a, b) =>
+        a.kind === b.kind ? a.path.localeCompare(b.path) : a.kind === "directory" ? -1 : 1,
+      );
+      this.setState({
+        projectFiles: sorted,
+        filesDirectory: directoryPath ?? null,
+        filesLoading: false,
+      });
     } catch (err) {
       this.setState({ filesLoading: false });
-      this.notify(
-        `List files failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`List files failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -933,7 +1007,7 @@ export class T3TuiStore {
       const content = await this.rpc.readProjectFile(cwd, relativePath);
       this.setState({ previewFile: { path: relativePath, content } });
     } catch (err) {
-      this.notify(`Read file failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      this.notify(`Read file failed: ${describeError(err)}`, "error");
     }
   }
 
@@ -956,7 +1030,7 @@ export class T3TuiStore {
         terminalId,
         threadId,
         running: true,
-        lines: [`$ Attached to ${cwd}`],
+        lines: [`Shell in ${cwd}`, ""],
         error: null,
       },
     });
@@ -1007,7 +1081,7 @@ export class T3TuiStore {
           terminal: {
             ...current,
             running: false,
-            error: err instanceof Error ? err.message : String(err),
+            error: describeError(err),
           },
         });
       },
@@ -1020,10 +1094,7 @@ export class T3TuiStore {
     try {
       await this.rpc.writeTerminal(term.threadId, term.terminalId, `${command}\r`);
     } catch (err) {
-      this.notify(
-        `Terminal write failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      this.notify(`Terminal write failed: ${describeError(err)}`, "error");
     }
   }
 

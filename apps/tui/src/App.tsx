@@ -1,15 +1,21 @@
-import { useKeyboard, useRenderer } from "@opentui/react";
+import { SyntaxStyle } from "@opentui/core";
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import type { ProjectId } from "@t3tools/contracts";
+
 import type { CliOptions } from "./client/discovery.ts";
+import { loadTuiSettings, saveTuiSettings } from "./client/settings.ts";
 import { T3TuiStore } from "./client/store.ts";
+import { findActiveRun } from "./client/timeline.ts";
 import { ChatPane } from "./components/ChatPane.tsx";
 import { ConnectScreen } from "./components/ConnectScreen.tsx";
 import { InspectorPane, type InspectorTab } from "./components/InspectorPane.tsx";
 import { Overlays, type OverlayKind, type PaletteCommand } from "./components/Overlays.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
-import { StatusBar, type FocusArea } from "./components/StatusBar.tsx";
-import { resolveTheme } from "./theme/themes.ts";
+import { StatusBar } from "./components/StatusBar.tsx";
+import { computeLayout, type FocusArea } from "./layout.ts";
+import { resolveTheme, TUI_THEMES, type TuiTheme } from "./theme/themes.ts";
 
 interface AppProps {
   store: T3TuiStore;
@@ -17,18 +23,55 @@ interface AppProps {
   onExit: () => void;
 }
 
+function useSyntaxStyle(theme: TuiTheme): SyntaxStyle {
+  const renderer = useRenderer();
+  const style = useMemo(
+    () =>
+      SyntaxStyle.fromStyles(
+        {
+          default: { fg: theme.text },
+          conceal: { fg: theme.textSubtle },
+          "markup.heading": { fg: theme.accent, bold: true },
+          "markup.strong": { fg: theme.text, bold: true },
+          "markup.italic": { fg: theme.text, italic: true },
+          "markup.strikethrough": { fg: theme.textSubtle },
+          "markup.raw": { fg: theme.info },
+          "markup.raw.block": { fg: theme.info },
+          "markup.list": { fg: theme.accent },
+          "markup.quote": { fg: theme.textMuted, italic: true },
+          "markup.link.label": { fg: theme.accent, underline: true },
+          "markup.link.url": { fg: theme.textSubtle },
+        },
+        renderer.nativeScene,
+      ),
+    [theme, renderer],
+  );
+  useEffect(() => () => style.destroy(), [style]);
+  return style;
+}
+
 export function App({ store, cliOptions, onExit }: AppProps) {
   const renderer = useRenderer();
+  const { width } = useTerminalDimensions();
   const state = useSyncExternalStore(store.subscribe, store.getState);
 
-  const [themeId, setThemeId] = useState(cliOptions.theme ?? "t3-dark");
-  const theme = useMemo(() => resolveTheme(themeId), [themeId]);
+  const [themeId, setThemeId] = useState(
+    () => cliOptions.theme ?? loadTuiSettings(state.baseDir).theme ?? "t3-dark",
+  );
+  const [previewThemeId, setPreviewThemeId] = useState<string | null>(null);
+  const theme = useMemo(() => resolveTheme(previewThemeId ?? themeId), [previewThemeId, themeId]);
+  const syntaxStyle = useSyntaxStyle(theme);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("diff");
   const [focus, setFocus] = useState<FocusArea>("composer");
   const [overlay, setOverlay] = useState<OverlayKind>(null);
+  const [sidebarTextEntry, setSidebarTextEntry] = useState(false);
+  const [inspectorTextEntry, setInspectorTextEntry] = useState(false);
+  const [newThreadProjectId, setNewThreadProjectId] = useState<ProjectId | null>(null);
+  const typingInPane =
+    (focus === "sidebar" && sidebarTextEntry) || (focus === "inspector" && inspectorTextEntry);
 
   useEffect(() => {
     void store.bootstrap(cliOptions);
@@ -45,21 +88,63 @@ export function App({ store, cliOptions, onExit }: AppProps) {
     });
   }, [store, renderer, onExit]);
 
-  const openInspectorTab = useCallback(
+  const applyTheme = useCallback(
+    (id: string) => {
+      if (!TUI_THEMES[id]) {
+        store.notify(`Unknown theme "${id}". Try /theme to pick one.`, "warning");
+        return;
+      }
+      setPreviewThemeId(null);
+      setThemeId(id);
+      saveTuiSettings(state.baseDir, { ...loadTuiSettings(state.baseDir), theme: id });
+      store.notify(`Theme: ${TUI_THEMES[id]!.name}`, "info");
+    },
+    [store, state.baseDir],
+  );
+
+  const loadInspectorTab = useCallback(
     (tab: InspectorTab) => {
-      setInspectorOpen(true);
-      setInspectorTab(tab);
-      setFocus("inspector");
       if (tab === "diff") void store.refreshDiff();
       if (tab === "git") {
         const cwd = store.getActiveCwd();
         if (cwd) void store.refreshVcsForCwd(cwd);
       }
       if (tab === "files") void store.loadProjectFiles();
-      if (tab === "term" && !state.terminal) store.openTerminal();
     },
-    [store, state.terminal],
+    [store],
   );
+
+  const openInspectorTab = useCallback(
+    (tab: InspectorTab) => {
+      setInspectorOpen(true);
+      setInspectorTab(tab);
+      setFocus("inspector");
+      loadInspectorTab(tab);
+      if (tab === "term" && !store.getState().terminal) store.openTerminal();
+    },
+    [store, loadInspectorTab],
+  );
+
+  const toggleInspector = useCallback(() => {
+    if (inspectorOpen) {
+      setInspectorOpen(false);
+      if (focus === "inspector") setFocus("composer");
+    } else {
+      setInspectorOpen(true);
+      setFocus("inspector");
+      loadInspectorTab(inspectorTab);
+    }
+  }, [inspectorOpen, focus, inspectorTab, loadInspectorTab]);
+
+  const toggleSidebar = useCallback(() => {
+    if (sidebarOpen) {
+      setSidebarOpen(false);
+      if (focus === "sidebar") setFocus("composer");
+    } else {
+      setSidebarOpen(true);
+      setFocus("sidebar");
+    }
+  }, [sidebarOpen, focus]);
 
   const handleSlashCommand = useCallback(
     (raw: string) => {
@@ -86,11 +171,8 @@ export function App({ store, cliOptions, onExit }: AppProps) {
           break;
         case "/git":
         case "/branch":
-          if (arg) {
-            void store.switchBranch(arg);
-          } else {
-            openInspectorTab("git");
-          }
+          if (arg) void store.switchBranch(arg);
+          else openInspectorTab("git");
           break;
         case "/files":
           openInspectorTab("files");
@@ -100,26 +182,16 @@ export function App({ store, cliOptions, onExit }: AppProps) {
           openInspectorTab("term");
           break;
         case "/theme":
-          if (arg) {
-            setThemeId(arg);
-            store.notify(`Theme -> ${arg}`, "info");
-          } else {
-            setOverlay("theme-picker");
-          }
+          if (arg) applyTheme(arg);
+          else setOverlay("theme-picker");
           break;
         case "/project":
-          if (arg) {
-            void store.addProject(arg);
-          } else {
-            setOverlay("add-project");
-          }
+          if (arg) void store.addProject(arg);
+          else setOverlay("add-project");
           break;
         case "/rename":
-          if (arg && state.selectedThreadId) {
-            void store.renameThread(state.selectedThreadId, arg);
-          } else {
-            setOverlay("rename-thread");
-          }
+          if (arg && state.selectedThreadId) void store.renameThread(state.selectedThreadId, arg);
+          else setOverlay("rename-thread");
           break;
         case "/help":
           setOverlay("help");
@@ -129,33 +201,41 @@ export function App({ store, cliOptions, onExit }: AppProps) {
           quit();
           break;
         default:
-          store.notify(`Unknown command: ${cmd}. Try /help`, "warning");
+          store.notify(`Unknown command ${cmd}. Type /help for the list.`, "warning");
       }
     },
-    [store, openInspectorTab, quit, state.selectedThreadId],
+    [store, openInspectorTab, applyTheme, quit, state.selectedThreadId],
   );
 
-  const cycleFocus = useCallback(() => {
-    const order: FocusArea[] = [
-      ...(sidebarOpen ? (["sidebar"] as const) : []),
-      "chat",
-      "composer",
-      ...(inspectorOpen ? (["inspector"] as const) : []),
-    ];
-    const idx = order.indexOf(focus);
-    setFocus(order[(idx + 1) % order.length]!);
-  }, [sidebarOpen, inspectorOpen, focus]);
+  const cycleFocus = useCallback(
+    (direction: 1 | -1) => {
+      const order: FocusArea[] = [
+        ...(sidebarOpen ? (["sidebar"] as const) : []),
+        "chat",
+        "composer",
+        ...(inspectorOpen ? (["inspector"] as const) : []),
+      ];
+      const idx = order.indexOf(focus);
+      setFocus(order[(idx + direction + order.length) % order.length]!);
+    },
+    [sidebarOpen, inspectorOpen, focus],
+  );
+
+  const workspaceVisible = state.phase === "connected" || state.phase === "reconnecting";
 
   useKeyboard((key) => {
-    if (state.phase !== "connected") return;
+    if (!workspaceVisible) return;
 
     if (key.ctrl && key.name === "q") {
       quit();
       return;
     }
-
     if (overlay) return;
 
+    if (key.ctrl && key.name === "r" && state.phase === "reconnecting") {
+      store.reconnectNow();
+      return;
+    }
     if (key.ctrl && (key.name === "p" || key.name === "k")) {
       setOverlay("command-palette");
       return;
@@ -168,143 +248,126 @@ export function App({ store, cliOptions, onExit }: AppProps) {
       setOverlay("model-picker");
       return;
     }
+    if (key.ctrl && key.name === "t") {
+      setOverlay("theme-picker");
+      return;
+    }
     if (key.ctrl && key.name === "b") {
-      setSidebarOpen((prev) => !prev);
+      toggleSidebar();
       return;
     }
     if (key.ctrl && key.name === "e") {
-      setInspectorOpen((prev) => {
-        const next = !prev;
-        if (next) {
-          if (inspectorTab === "diff") void store.refreshDiff();
-          if (inspectorTab === "files") void store.loadProjectFiles();
-        }
-        return next;
-      });
+      toggleInspector();
       return;
     }
     if (key.ctrl && key.name === "x") {
       void store.stopActiveThread();
       return;
     }
-    if (key.name === "tab") {
-      cycleFocus();
+    if (key.name === "tab" && !key.ctrl && !key.meta) {
+      cycleFocus(key.shift ? -1 : 1);
       return;
     }
-    if (key.name === "?" && focus !== "composer") {
+    if (key.name === "?" && focus !== "composer" && !typingInPane) {
       setOverlay("help");
     }
   });
 
   const activeThread = store.getActiveThreadShell();
   const activeProject = store.getProjectForThread();
-  const activeRun = state.threadProjection?.runs.find(
-    (r) =>
-      r.status === "running" ||
-      r.status === "starting" ||
-      r.status === "preparing" ||
-      r.status === "waiting",
-  );
   const isRunning =
-    Boolean(activeRun) || activeThread?.status === "running" || activeThread?.status === "starting";
+    Boolean(findActiveRun(state.threadProjection)) ||
+    activeThread?.status === "running" ||
+    activeThread?.status === "starting";
 
   const paletteCommands = useMemo<PaletteCommand[]>(
     () => [
       {
         id: "new-thread",
-        label: "New Thread",
+        label: "New thread",
         shortcut: "Ctrl+N",
         action: () => setOverlay("new-thread"),
       },
       {
         id: "switch-model",
-        label: "Switch Provider / Model",
+        label: "Switch provider / model",
         shortcut: "Ctrl+O",
         action: () => setOverlay("model-picker"),
       },
       {
         id: "toggle-plan",
-        label: "Toggle Plan / Build Mode",
+        label: "Toggle plan / build mode",
         shortcut: "/plan",
         action: () => void store.toggleInteractionMode(),
       },
       {
         id: "toggle-runtime",
-        label: "Toggle Full Access / Supervised",
+        label: "Toggle full access / supervised",
         shortcut: "/mode",
         action: () => void store.toggleRuntimeMode(),
       },
       {
         id: "stop-run",
-        label: "Stop Active Agent Run",
+        label: "Stop the running agent",
         shortcut: "Ctrl+X",
         action: () => void store.stopActiveThread(),
       },
       {
         id: "open-diff",
-        label: "Inspector: Working Tree Diff",
+        label: "Inspector: diff",
         shortcut: "/diff",
         action: () => openInspectorTab("diff"),
       },
       {
         id: "open-git",
-        label: "Inspector: Git Branches & Pull",
+        label: "Inspector: git branches",
         shortcut: "/git",
         action: () => openInspectorTab("git"),
       },
       {
         id: "open-files",
-        label: "Inspector: Workspace Files",
+        label: "Inspector: files",
         shortcut: "/files",
         action: () => openInspectorTab("files"),
       },
       {
         id: "open-term",
-        label: "Inspector: Server Terminal",
+        label: "Inspector: terminal",
         shortcut: "/term",
         action: () => openInspectorTab("term"),
       },
       {
         id: "add-project",
-        label: "Add Project Workspace",
+        label: "Add project",
         shortcut: "/project",
         action: () => setOverlay("add-project"),
       },
       {
         id: "rename-thread",
-        label: "Rename Active Thread",
+        label: "Rename thread",
         shortcut: "/rename",
         action: () => setOverlay("rename-thread"),
       },
       {
         id: "switch-theme",
-        label: "Switch Color Theme",
-        shortcut: "/theme",
+        label: "Change theme",
+        shortcut: "Ctrl+T",
         action: () => setOverlay("theme-picker"),
       },
+      { id: "toggle-sidebar", label: "Toggle sidebar", shortcut: "Ctrl+B", action: toggleSidebar },
       {
-        id: "toggle-sidebar",
-        label: "Toggle Sidebar",
-        shortcut: "Ctrl+B",
-        action: () => setSidebarOpen((p) => !p),
+        id: "toggle-inspector",
+        label: "Toggle inspector",
+        shortcut: "Ctrl+E",
+        action: toggleInspector,
       },
-      {
-        id: "help",
-        label: "Show Keyboard Shortcuts",
-        shortcut: "?",
-        action: () => setOverlay("help"),
-      },
-      {
-        id: "quit",
-        label: "Quit T3 Code Terminal",
-        shortcut: "Ctrl+Q",
-        action: quit,
-      },
+      { id: "help", label: "Keyboard shortcuts", shortcut: "?", action: () => setOverlay("help") },
+      { id: "quit", label: "Quit", shortcut: "Ctrl+Q", action: quit },
     ],
-    [store, openInspectorTab, quit],
+    [store, openInspectorTab, toggleSidebar, toggleInspector, quit],
   );
 
-  if (state.phase !== "connected") {
+  if (!workspaceVisible) {
     return (
       <ConnectScreen
         theme={theme}
@@ -319,57 +382,94 @@ export function App({ store, cliOptions, onExit }: AppProps) {
     );
   }
 
+  const layout = computeLayout({ width, sidebarOpen, inspectorOpen, focus });
+  const paneFocus = (area: FocusArea) => !overlay && focus === area;
+
   return (
     <box width="100%" height="100%" flexDirection="column" backgroundColor={theme.bg}>
-      {/* Main 3-pane workspace */}
+      {state.phase === "reconnecting" ? (
+        <box
+          height={1}
+          width="100%"
+          flexDirection="row"
+          gap={1}
+          paddingLeft={1}
+          paddingRight={1}
+          backgroundColor={theme.warning}
+          overflow="hidden"
+        >
+          <text fg={theme.accentText} wrapMode="none">
+            <strong>Reconnecting…</strong>
+          </text>
+          <text fg={theme.accentText} wrapMode="none" flexShrink={1}>
+            {`${state.connectionError ?? "Lost connection to the server"} · Ctrl+R retry now`}
+          </text>
+        </box>
+      ) : null}
+
       <box flexGrow={1} width="100%" flexDirection="row">
-        {sidebarOpen ? (
+        {layout.sidebar !== "hidden" ? (
           <Sidebar
             theme={theme}
-            focused={!overlay && focus === "sidebar"}
+            width={layout.sidebar === "full" ? undefined : layout.sidebarWidth}
+            focused={paneFocus("sidebar")}
             projects={state.projects}
             threads={state.threads}
+            archivedThreads={state.archivedThreads}
             selectedThreadId={state.selectedThreadId}
             onSelectThread={(id) => store.selectThread(id)}
-            onNewThread={() => setOverlay("new-thread")}
+            onNewThread={(projectId) => {
+              setNewThreadProjectId(projectId ?? null);
+              setOverlay("new-thread");
+            }}
             onAddProject={() => setOverlay("add-project")}
             onTogglePin={(id) => void store.togglePinThread(id)}
             onToggleArchive={(id) => void store.toggleArchiveThread(id)}
+            onShowArchivedChange={(show) => {
+              if (show) void store.loadArchivedThreads();
+              else store.hideArchivedThreads();
+            }}
             onFocusComposer={() => setFocus("composer")}
+            onTextEntryChange={setSidebarTextEntry}
           />
         ) : null}
 
-        <ChatPane
-          theme={theme}
-          chatFocused={!overlay && focus === "chat"}
-          composerFocused={!overlay && focus === "composer"}
-          thread={activeThread}
-          project={activeProject}
-          projection={state.threadProjection}
-          loading={state.threadLoading}
-          vcsStatus={state.vcsStatus}
-          onSendMessage={(text) => store.sendMessage(text)}
-          onSlashCommand={handleSlashCommand}
-          onStopRun={() => void store.stopActiveThread()}
-          onRespondApproval={(reqId, decision) => void store.respondApproval(reqId, decision)}
-          onFocusComposer={() => setFocus("composer")}
-          onBlurComposer={() => setFocus("chat")}
-          onOpenModelPicker={() => setOverlay("model-picker")}
-          onNewThread={() => setOverlay("new-thread")}
-        />
+        {layout.chat ? (
+          <ChatPane
+            theme={theme}
+            syntaxStyle={syntaxStyle}
+            compact={width < 100}
+            chatFocused={paneFocus("chat")}
+            composerFocused={paneFocus("composer")}
+            thread={activeThread}
+            project={activeProject}
+            projection={state.threadProjection}
+            loading={state.threadLoading}
+            vcsStatus={state.vcsStatus}
+            onSendMessage={(text) => store.sendMessage(text)}
+            onSlashCommand={handleSlashCommand}
+            onRespondApproval={(reqId, decision) => void store.respondApproval(reqId, decision)}
+            onRespondUserInput={(reqId, answers) => void store.respondUserInput(reqId, answers)}
+            onFocusComposer={() => setFocus("composer")}
+            onBlurComposer={() => setFocus("chat")}
+          />
+        ) : null}
 
-        {inspectorOpen ? (
+        {layout.inspector !== "hidden" ? (
           <InspectorPane
             theme={theme}
-            focused={!overlay && focus === "inspector"}
+            width={layout.inspector === "full" ? undefined : layout.inspectorWidth}
+            focused={paneFocus("inspector")}
             activeTab={inspectorTab}
             onChangeTab={(tab) => openInspectorTab(tab)}
             vcsStatus={state.vcsStatus}
             vcsRefs={state.vcsRefs}
+            vcsLoading={state.vcsLoading}
             diffPreview={state.diffPreview}
             diffLoading={state.diffLoading}
             projectFiles={state.projectFiles}
             filesLoading={state.filesLoading}
+            filesDirectory={state.filesDirectory}
             previewFile={state.previewFile}
             terminal={state.terminal}
             onRefreshDiff={() => void store.refreshDiff()}
@@ -379,47 +479,49 @@ export function App({ store, cliOptions, onExit }: AppProps) {
             }}
             onSwitchBranch={(branch) => void store.switchBranch(branch)}
             onPullBranch={() => void store.pullBranch()}
-            onLoadFiles={() => void store.loadProjectFiles()}
+            onLoadFiles={(dir) => void store.loadProjectFiles(dir)}
             onOpenFile={(p) => void store.openProjectFile(p)}
             onClosePreviewFile={() => store.closePreviewFile()}
             onOpenTerminal={() => store.openTerminal()}
             onSendTerminalCommand={(cmd) => void store.sendTerminalCommand(cmd)}
+            onTextEntryChange={setInspectorTextEntry}
           />
         ) : null}
       </box>
 
-      {/* Bottom status bar */}
       <StatusBar
         theme={theme}
         phase={state.phase}
         origin={state.origin}
         focus={focus}
-        inspectorOpen={inspectorOpen}
         isRunning={isRunning}
         toast={state.toast}
+        compact={width < 100}
       />
 
-      {/* Modal overlays */}
       <Overlays
+        key={overlay ?? "closed"}
         theme={theme}
         overlay={overlay}
-        onClose={() => setOverlay(null)}
+        onClose={() => {
+          setPreviewThemeId(null);
+          setNewThreadProjectId(null);
+          setOverlay(null);
+        }}
         commands={paletteCommands}
         providers={state.serverConfig?.providers ?? []}
         currentModel={activeThread?.modelSelection}
         projects={state.projects}
+        defaultProjectId={newThreadProjectId ?? activeProject?.id ?? null}
         currentThreadTitle={activeThread?.title}
+        currentThemeId={themeId}
         onSelectModel={(sel) => void store.setModelSelection(sel)}
-        onSelectTheme={(id) => {
-          setThemeId(id);
-          store.notify(`Theme -> ${id}`, "info");
-        }}
+        onPreviewTheme={setPreviewThemeId}
+        onSelectTheme={applyTheme}
         onCreateThread={(projectId, title) => void store.createThread({ projectId, title })}
         onAddProject={(root) => void store.addProject(root)}
         onRenameThread={(title) => {
-          if (state.selectedThreadId) {
-            void store.renameThread(state.selectedThreadId, title);
-          }
+          if (state.selectedThreadId) void store.renameThread(state.selectedThreadId, title);
         }}
       />
     </box>

@@ -413,6 +413,15 @@ export default defineConfig({
         },
       },
       {
+        // The terminal app is a plain Bun CLI outside the Effect runtime, and an OpenTUI
+        // box `title` is its border label, not a DOM tooltip.
+        files: ["apps/tui/**"],
+        rules: {
+          "t3code/no-global-process-runtime": "off",
+          "t3code/no-native-title-tooltip": "off",
+        },
+      },
+      {
         files: ["apps/server/src/mcp/McpHttpServer.ts"],
         rules: { "t3code/no-raw-mcp-registration": "off" },
       },

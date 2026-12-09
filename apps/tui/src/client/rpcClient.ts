@@ -5,6 +5,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   type CommandId,
+  type OrchestrationV2ArchivedShellSnapshot,
   type OrchestrationV2Command,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
@@ -15,6 +16,7 @@ import {
   type ServerConfigStreamEvent,
   type ThreadId,
   type VcsListRefsResult,
+  type VcsRefreshStatusResponse,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -225,6 +227,13 @@ export class T3RpcClient {
     );
   }
 
+  async getArchivedShellSnapshot(): Promise<OrchestrationV2ArchivedShellSnapshot> {
+    return this.callMethod<OrchestrationV2ArchivedShellSnapshot>(
+      ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+      {},
+    );
+  }
+
   async dispatchCommand(command: OrchestrationV2Command): Promise<unknown> {
     return this.callMethod(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
   }
@@ -244,8 +253,8 @@ export class T3RpcClient {
     });
   }
 
-  async refreshVcsStatus(cwd: string): Promise<unknown> {
-    return this.callMethod(WS_METHODS.vcsRefreshStatus, { cwd });
+  async refreshVcsStatus(cwd: string): Promise<VcsRefreshStatusResponse> {
+    return this.callMethod<VcsRefreshStatusResponse>(WS_METHODS.vcsRefreshStatus, { cwd });
   }
 
   async listVcsRefs(cwd: string): Promise<VcsListRefsResult> {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import {
   clearCredential,
@@ -65,7 +65,7 @@ describe("discovery & CLI helpers", () => {
   });
 
   test("saveCredential, loadSavedCredentials, and clearCredential round-trip on disk", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3-tui-cred-"));
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-tui-cred-"));
     try {
       saveCredential(tmpDir, "http://127.0.0.1:3773", "secret_access_token");
       const loaded = loadSavedCredentials(tmpDir);
@@ -75,7 +75,7 @@ describe("discovery & CLI helpers", () => {
       const afterClear = loadSavedCredentials(tmpDir);
       expect(afterClear["http://127.0.0.1:3773"]).toBeUndefined();
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
