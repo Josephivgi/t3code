@@ -188,34 +188,57 @@ export function ChatPane({
         paddingRight={1}
         backgroundColor={theme.bgElevated}
       >
-        <box flexDirection="row" justifyContent="space-between" gap={1} width="100%" overflow="hidden">
-          <box flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
+        <box
+          height={1}
+          flexDirection="row"
+          justifyContent="space-between"
+          gap={1}
+          width="100%"
+          overflow="hidden"
+        >
+          <box height={1} flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
             <text fg={isRunning ? theme.accent : theme.success}>{isRunning ? "●" : "○"}</text>
-            <text fg={theme.text}>
+            <text fg={theme.text} wrapMode="none">
               <strong>{thread?.title ?? "Welcome to T3 Code Terminal"}</strong>
             </text>
-            {project ? <text fg={theme.textSubtle}>{`(${project.title})`}</text> : null}
+            {project ? (
+              <text fg={theme.textSubtle} wrapMode="none">{`(${project.title})`}</text>
+            ) : null}
           </box>
-          <box flexDirection="row" gap={1} flexShrink={0}>
+          <box height={1} flexDirection="row" gap={1} flexShrink={0}>
             {branchName ? (
-              <text fg={vcsStatus?.hasWorkingTreeChanges ? theme.warning : theme.info}>
+              <text fg={vcsStatus?.hasWorkingTreeChanges ? theme.warning : theme.info} wrapMode="none">
                 {`⎇ ${branchName}${vcsStatus?.hasWorkingTreeChanges ? "*" : ""}`}
               </text>
             ) : null}
           </box>
         </box>
 
-        <box flexDirection="row" justifyContent="space-between" gap={1} width="100%" overflow="hidden">
-          <box flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
-            <text fg={theme.accent}>{modelLabel}</text>
-            <text fg={thread?.interactionMode === "plan" ? theme.warning : theme.success}>
+        <box
+          height={1}
+          flexDirection="row"
+          justifyContent="space-between"
+          gap={1}
+          width="100%"
+          overflow="hidden"
+        >
+          <box height={1} flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
+            <text fg={theme.accent} wrapMode="none">
+              {modelLabel}
+            </text>
+            <text
+              fg={thread?.interactionMode === "plan" ? theme.warning : theme.success}
+              wrapMode="none"
+            >
               {`[${modeLabel}]`}
             </text>
-            <text fg={theme.textMuted}>{`[${permLabel}]`}</text>
-            <text fg={theme.textSubtle}>{showWorkLog ? "log:on" : "log:off"}</text>
+            <text fg={theme.textMuted} wrapMode="none">{`[${permLabel}]`}</text>
+            <text fg={theme.textSubtle} wrapMode="none">
+              {showWorkLog ? "log:on" : "log:off"}
+            </text>
           </box>
-          <box flexShrink={0}>
-            <text fg={isRunning ? theme.warning : theme.textSubtle}>
+          <box height={1} flexShrink={0}>
+            <text fg={isRunning ? theme.warning : theme.textSubtle} wrapMode="none">
               {isRunning ? "Running (^X)" : "Ready"}
             </text>
           </box>
@@ -253,7 +276,7 @@ export function ChatPane({
                 Thread is empty. Ask your coding agent anything below.
               </text>
               <text fg={theme.textSubtle}>
-                Shortcuts: Ctrl+M switch model · Ctrl+I toggle Diff/Git/Files/Terminal · Ctrl+P
+                Shortcuts: Ctrl+O switch model · Ctrl+E toggle Diff/Git/Files/Terminal · Ctrl+P
                 command palette
               </text>
             </box>
